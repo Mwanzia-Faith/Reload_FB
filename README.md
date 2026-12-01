@@ -23,6 +23,7 @@ Jua kabla ya kwenda.
 | `assets/icon-192.png`, `assets/icon-512.png`, `assets/apple-touch-icon.png`, `assets/og.png` | PNG icons rendered from the logo: home-screen icons, the iOS touch icon, and the picture shown when the link is shared. |
 | `firestore.rules` | **The real access control.** Deploy these to Firebase — they are what stop a partner approving its own listing. |
 | `BUSINESS.md` | The money: who pays, what they pay for, the cost base, break-even and the 90-day test. |
+| `mobile/` | The Android and iOS app: the same site, packaged by Capacitor. See [mobile/README.md](mobile/README.md). |
 
 No build step and no dependencies: the site runs from any static host.
 
@@ -305,6 +306,28 @@ Test the decision rules without touching anyone's inbox:
 node scripts/status-reminders.mjs --self-test     # the listing, clock and once-a-day cases
 node scripts/status-reminders.mjs --dry-run --explain   # live listings, nothing sent
 ```
+
+## The Android and iOS app
+
+The app is not a second product: `mobile/` copies this site into a native shell,
+so there is one codebase, one Firestore and one set of fixes. It carries the same
+pages, icons and dark theme, plus one small script (`mobile/scripts/native-links.js`)
+that hands Call, WhatsApp, Directions and a partner's website to the phone's own
+apps instead of trying to open them in a tab that does not exist.
+
+```bash
+cd mobile
+bun install
+bun run sync          # after any change here — copies the site into the app
+bun run open:android  # Android Studio
+bun run open:ios      # Xcode, on a Mac
+```
+
+What is needed to build: Android Studio (any OS) for the `.aab`, and **a Mac
+with Xcode** for iOS — Apple allows no other route. Signing, version bumps and
+the store steps are in [mobile/README.md](mobile/README.md). Because the app
+loads its pages from inside the app rather than from the website, a change here
+reaches an installed app only in a new app build.
 
 ## Status
 

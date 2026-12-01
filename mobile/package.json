@@ -1,0 +1,23 @@
+{
+  "name": "front-belt-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Front Belt for Android and iOS",
+  "scripts": {
+    "sync:web": "bun scripts/copy-web.mjs",
+    "sync": "bun run sync:web && cap sync",
+    "icons": "bun scripts/make-app-icons.mjs && capacitor-assets generate --android --ios --iconBackgroundColor '#0c2346' --iconBackgroundColorDark '#0c2346' --splashBackgroundColor '#FFFAF7' --splashBackgroundColorDark '#0B1220'",
+    "open:android": "cap open android",
+    "open:ios": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/ios": "^9.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.0.0",
+    "sharp": "^0.35.6"
+  }
+}

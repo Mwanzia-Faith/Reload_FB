@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Front Belt</string>
+    <string name="title_activity_main">Front Belt</string>
+    <string name="package_name">ke.co.frontbelt.app</string>
+    <string name="custom_url_scheme">ke.co.frontbelt.app</string>
+</resources>

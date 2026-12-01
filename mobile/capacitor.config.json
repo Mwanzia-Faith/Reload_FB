@@ -1,0 +1,9 @@
+{
+  "appId": "ke.co.frontbelt.app",
+  "appName": "Front Belt",
+  "webDir": "www",
+  "backgroundColor": "#FFFAF7",
+  "server": {
+    "androidScheme": "https"
+  }
+}
