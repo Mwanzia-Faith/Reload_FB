@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Get Front Belt for Android · Front Belt</title>
+<meta name="description" content="Download the Front Belt Android app. The same directory, the same open-today status, the same map — installed on your phone instead of kept in a browser tab.">
+<meta name="theme-color" content="#0E7490">
+<meta name="robots" content="index,follow">
+<link rel="icon" type="image/svg+xml" href="assets/logo.svg?v=2">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png?v=2">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
+<style>
+:root{
+  --bg:#FFFAF7; --bg-2:#F1F8FA; --surface:#FFFFFF; --surface-2:#F3F9FA;
+  --fg:#22121A; --fg-2:#31454E; --muted:#587480; --line:#DCEAEE;
+  --pink:#0E7490; --pink-deep:#0A5B72; --soft:#E4F2F6; --logo-ink:#0C2346;
+  --ok:#0B7A46; --ok-soft:#DCF6E8; --warn:#A5560B; --warn-soft:#FFEFD2;
+  --grad:linear-gradient(115deg,#0E7490,#1D6FA8); --on-brand:#FFFFFF;
+  --display:'Outfit','Segoe UI',system-ui,sans-serif;
+  --body:'Plus Jakarta Sans','Segoe UI',system-ui,sans-serif;
+  --r:14px; --r-lg:20px; --r-xl:26px;
+  --sh-1:0 1px 2px rgba(52,20,32,.05),0 8px 24px -12px rgba(52,20,32,.14);
+  --sh-2:0 2px 4px rgba(52,20,32,.05),0 18px 40px -18px rgba(52,20,32,.22);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0C1418; --bg-2:#111C21; --surface:#16232A; --surface-2:#1C2C34;
+  --fg:#ECF5F7; --fg-2:#D5E6EA; --muted:#9FB6C0; --line:#273B44; --logo-ink:#FFFFFF;
+  --pink:#5AC4DC; --pink-deep:#8AD9EC; --soft:#12262D;
+  --ok:#57E39B; --ok-soft:#12321F; --warn:#F5B35A; --warn-soft:#3B2A15;
+  --grad:linear-gradient(115deg,#2A9BB4,#4FA8E8); --on-brand:#06222B;
+  --sh-1:0 1px 2px rgba(0,0,0,.4),0 8px 24px -12px rgba(0,0,0,.6);
+  --sh-2:0 2px 4px rgba(0,0,0,.4),0 18px 40px -18px rgba(0,0,0,.7);
+  color-scheme:dark}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--bg); color:var(--fg);
+  font-family:var(--body); font-size:16px; line-height:1.6;
+  background-image:radial-gradient(60% 50% at 50% 0%,var(--bg-2),transparent 70%);
+}
+a{color:var(--pink-deep)}
+.wrap{max-width:720px;margin:0 auto;padding:0 22px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 0}
+.brand{display:inline-flex;align-items:center;gap:10px;text-decoration:none;color:var(--fg);
+  font-family:var(--display);font-weight:800;font-size:1.16rem;letter-spacing:-.01em}
+.brand img{width:30px;height:30px;display:block}
+.brand .lt{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.top a.back{font-size:.92rem;font-weight:600;text-decoration:none}
+main{padding:6px 0 56px}
+h1{font-family:var(--display);font-weight:800;letter-spacing:-.02em;line-height:1.12;
+  font-size:clamp(1.9rem,6vw,2.6rem);margin:.4em 0 .3em}
+.lede{color:var(--fg-2);font-size:1.03rem;margin:0 0 26px;max-width:38em}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-xl);
+  box-shadow:var(--sh-2);padding:24px;margin:0 0 22px}
+.btn{display:flex;align-items:center;justify-content:center;gap:10px;
+  width:100%;padding:17px 22px;border-radius:var(--r-lg);text-decoration:none;
+  background:var(--grad);color:var(--on-brand);
+  font-family:var(--display);font-weight:700;font-size:1.06rem;letter-spacing:.01em;
+  box-shadow:var(--sh-1);border:0;-webkit-tap-highlight-color:transparent}
+.btn:active{transform:translateY(1px)}
+.btn svg{width:22px;height:22px;flex:0 0 auto}
+.meta{display:flex;flex-wrap:wrap;gap:8px 18px;justify-content:center;
+  margin:14px 0 0;color:var(--muted);font-size:.86rem}
+.meta b{color:var(--fg-2);font-weight:600}
+.direct{margin:12px 0 0;text-align:center;font-size:.85rem;color:var(--muted)}
+h2{font-family:var(--display);font-weight:700;font-size:1.12rem;margin:30px 0 10px;letter-spacing:-.01em}
+ol.steps{margin:0;padding:0;list-style:none;counter-reset:s}
+ol.steps li{counter-increment:s;position:relative;padding:0 0 16px 44px;color:var(--fg-2)}
+ol.steps li:last-child{padding-bottom:0}
+ol.steps li::before{content:counter(s);position:absolute;left:0;top:1px;
+  width:28px;height:28px;border-radius:50%;background:var(--soft);color:var(--pink-deep);
+  font-family:var(--display);font-weight:700;font-size:.9rem;
+  display:flex;align-items:center;justify-content:center}
+ol.steps b{color:var(--fg);font-weight:700}
+.note{background:var(--warn-soft);border:1px solid var(--line);border-radius:var(--r);
+  padding:14px 16px;color:var(--fg-2);font-size:.92rem;margin:22px 0 0}
+.note b{color:var(--warn)}
+.ios{color:var(--muted);font-size:.9rem;margin:18px 0 0}
+footer{border-top:1px solid var(--line);padding:20px 0 40px;color:var(--muted);font-size:.85rem}
+footer .wrap{display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:space-between}
+</style>
+</head>
+<body>
+
+<header class="top wrap">
+  <a class="brand" href="./" aria-label="Front Belt home">
+    <img src="assets/logo.svg?v=2" alt="" width="30" height="30">
+    <span>Front <span class="lt">Belt</span></span>
+  </a>
+  <a class="back" href="./">Open the website</a>
+</header>
+
+<main class="wrap">
+  <h1>Get Front Belt on your Android phone</h1>
+  <p class="lede">The app carries the same directory you see here: which providers are open today, how busy they are, how far they are and how much Front Belt has checked — with Call, WhatsApp and Directions opening straight in your phone's own apps.</p>
+
+  <div class="card">
+    <a class="btn" href="downloads/front-belt-1.0-debug.apk" download="front-belt-1.0-debug.apk" type="application/vnd.android.package-archive">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 20h16"/></svg>
+      Download the app
+    </a>
+    <div class="meta">
+      <span>Version <b>1.0</b></span>
+      <span>Size <b>5.5 MB</b></span>
+      <span>Android <b>8.0 or newer</b></span>
+    </div>
+    <p class="direct">Or long-press and copy this address if the button does nothing:<br>https://mwanzia-faith.github.io/Reload_FB/downloads/front-belt-1.0-debug.apk</p>
+  </div>
+
+  <h2>Installing it</h2>
+  <ol class="steps">
+    <li>Tap <b>Download the app</b>. Chrome may say the file <b>“can’t be downloaded securely”</b> or that it <b>“may be harmful”</b> — that is normal for an app installed outside the Play Store. Choose <b>Download anyway</b>.</li>
+    <li>When it finishes, open your notifications and tap the <b>front-belt-1.0-debug.apk</b> file. If you closed the notification, open <b>Files → Downloads</b> and tap it there.</li>
+    <li>Android will ask to allow installs from that app — tap <b>Settings</b>, turn on <b>Allow from this source</b>, then go back and tap <b>Install</b>.</li>
+    <li>If Play Protect offers to scan the app, you can let it. It is a normal scan, not a problem with the app.</li>
+    <li>Open <b>Front Belt</b> from your home screen. Allow location when asked, so it can show what is near you.</li>
+  </ol>
+
+  <p class="note"><b>This is an early build.</b> It installs like a normal app, but it is not yet in the Play Store, so later store releases will need this copy removed first. Everything in it reads the same Front Belt directory as the website.</p>
+
+  <p class="ios">On an iPhone: the iOS version still has to be built on a Mac, which this build has not had yet — use the website on your iPhone for now.</p>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© Front Belt Technologies · Nairobi, Kenya</span>
+    <span>Connect, Compare &amp; Access</span>
+  </div>
+</footer>
+
+</body>
+</html>
