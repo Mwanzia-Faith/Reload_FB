@@ -1,2 +1,5 @@
 # the reminder job's own bookkeeping, written only inside the workflow
 .reminder-state.json
+
+# Local Android/JDK toolchain used only for building the app (not part of the site)
+.toolchain/
