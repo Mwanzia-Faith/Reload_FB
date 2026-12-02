@@ -16,6 +16,7 @@ in both.
 | `capacitor.config.json` | App id `ke.co.frontbelt.app`, app name, and the `www` folder it packages |
 | `scripts/copy-web.mjs` | Builds `www/` from the site at the repo root |
 | `scripts/native-links.js` | Hands Call, WhatsApp, Directions and a partner's website to the phone's own apps (shipped only inside the app) |
+| `scripts/live-sync.js` | Reloads the app from the live site when the site is a newer version, so a site change reaches an installed app without a new build (shipped only inside the app) |
 | `scripts/make-app-icons.mjs` | Draws the launcher icon and splash screens from `assets/icon-512.png` |
 | `assets/` | The generated icon and splash sources |
 | `android/` | The Android Studio project |
@@ -67,13 +68,26 @@ This re-reads the brand mark at `assets/icon-512.png`, samples its navy, and
 regenerates Android's launcher icons (including the adaptive icon) and every
 iOS splash size. Run it if the logo changes, not on a normal sync.
 
-## What the app opens
+## What the app opens, and how a change reaches the phone
 
 The app loads its pages **from inside the app**, not from the website. That
-makes it start instantly, work on a bad connection, and pass App Store review
-(a review team will reject an app that is only a web view of a public URL in
-some categories). The cost is that a change to the site reaches an installed
-app only when a new app build ships.
+makes it start instantly and work on a bad connection, and it passes App Store
+review (a review team will reject an app that is only a web view of a public
+URL in some categories).
+
+So that the app is never left holding an old copy of the site, it checks the
+website when it opens. `scripts/live-sync.js` reads `assets/version.json` from
+both the copy inside the app and from
+<https://mwanzia-faith.github.io/Reload_FB/>; if they differ, the app reloads
+itself from the website and runs the live site from then on. It checks again
+whenever the app comes back to the foreground, and does nothing at all when
+there is no connection.
+
+In practice: **bump `assets/version.json` when you change the site** (the build
+stamp in `index.html` too), push, and the next time anyone opens the app it is
+on the new version. No APK, no store upload. Only the files that ship inside
+the app — `native-links.js`, `live-sync.js`, the launcher icon — need a new
+build.
 
 What still needs the network: listings, sign-in, the daily status and the
 partner console. Those are Firestore, and the app talks to the same Firebase

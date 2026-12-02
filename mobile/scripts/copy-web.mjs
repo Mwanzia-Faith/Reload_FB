@@ -6,6 +6,12 @@
    repo root into mobile/www, which is what Capacitor packages into the
    Android and iOS apps. Run it through `bun run sync`.
 
+   Two files ship only inside the app and are added to the pages here:
+     native-links.js — hands Call, WhatsApp and Directions to the phone
+     live-sync.js    — reloads the app from the live site when the site
+                       has a newer version, so a change to the website
+                       reaches an installed app without a new build
+
    Nothing here touches the live site.
 -------------------------------------------------------------------*/
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -35,13 +41,22 @@ async function main() {
   }
   await cp(path.join(root, 'assets'), path.join(www, 'assets'), { recursive: true });
   await cp(path.join(here, 'native-links.js'), path.join(www, 'assets', 'native-links.js'));
+  await cp(path.join(here, 'live-sync.js'), path.join(www, 'assets', 'live-sync.js'));
 
-  const index = await readFile(path.join(www, 'index.html'), 'utf8');
-  if (!index.includes('native-links.js')) {
-    const tag = '<script src="assets/native-links.js?v=1" defer></script>\n</body>';
-    if (!index.includes('</body>')) throw new Error('index.html has no </body> to add the app script to.');
-    await writeFile(path.join(www, 'index.html'), index.replace('</body>', tag), 'utf8');
+  let index = await readFile(path.join(www, 'index.html'), 'utf8');
+  if (!index.includes('</head>')) throw new Error('index.html has no </head> to add the app script to.');
+  if (!index.includes('</body>')) throw new Error('index.html has no </body> to add the app script to.');
+
+  /* Early, so the app can hand itself over to the live site before it
+     draws the copy it was installed with. */
+  if (!index.includes('live-sync.js')) {
+    index = index.replace('</head>', '<script src="assets/live-sync.js?v=2"></script>\n</head>');
   }
+  if (!index.includes('native-links.js')) {
+    index = index.replace('</body>', '<script src="assets/native-links.js?v=2" defer></script>\n</body>');
+  }
+
+  await writeFile(path.join(www, 'index.html'), index, 'utf8');
 
   console.log('Copied the site into mobile/www (index.html, manifest.webmanifest, assets/).');
 }
