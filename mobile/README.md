@@ -16,7 +16,7 @@ in both.
 | `capacitor.config.json` | App id `ke.co.frontbelt.app`, app name, and the `www` folder it packages |
 | `scripts/copy-web.mjs` | Builds `www/` from the site at the repo root |
 | `scripts/native-links.js` | Hands Call, WhatsApp, Directions and a partner's website to the phone's own apps (shipped only inside the app) |
-| `scripts/live-sync.js` | Reloads the app from the live site when the site is a newer version, so a site change reaches an installed app without a new build (shipped only inside the app) |
+| `scripts/live-sync.js` | Reloads the app from the live site when the site is a newer version and that page is whole, so a site change reaches an installed app without a new build (shipped only inside the app) |
 | `scripts/make-app-icons.mjs` | Draws the launcher icon and splash screens from `assets/icon-512.png` |
 | `assets/` | The generated icon and splash sources |
 | `android/` | The Android Studio project |
@@ -82,6 +82,12 @@ both the copy inside the app and from
 itself from the website and runs the live site from then on. It checks again
 whenever the app comes back to the foreground, and does nothing at all when
 there is no connection.
+
+The version number is not trusted on its own: before switching, the app reads the
+live `index.html` as well and only moves when that page is complete and loads
+the exact build `version.json` named. A half-finished deploy, an error page or a
+place left behind from the release before therefore never takes the phone over —
+the app stays on the copy it was installed with.
 
 In practice: **bump `assets/version.json` when you change the site** (the build
 stamp in `index.html` too), push, and the next time anyone opens the app it is

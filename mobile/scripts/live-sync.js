@@ -14,6 +14,13 @@
    With no connection, or with the site unreachable, nothing happens: the
    copy inside the app carries on as before.
 
+   A version number alone is not enough to hand the phone over. A deploy that
+   has only half landed, an error page or a 404 can serve a version.json one
+   step ahead of the page beside it. So the page the site is running is read
+   too, and the app moves only when that page is complete (it ends, and it
+   loads the exact files the version named). A broken site therefore never
+   takes the phone over: the app keeps the copy it was installed with.
+
    This file only ships inside the app (mobile/scripts/copy-web.mjs
    copies it into the build). The website is untouched.
 -------------------------------------------------------------------*/
@@ -44,6 +51,24 @@
     });
   }
 
+  function getPage(url) {
+    return fetch(url, { cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.text();
+    });
+  }
+
+  /* The filter: a page the app can trust. It has to finish (a truncated
+     deploy does not), and it has to load the exact build its version.json
+     named (so a page left over from the release before, or a placeholder,
+     is not taken for the new one). */
+  function isWhole(page, live) {
+    if (!page) return false;
+    if (page.indexOf('</html>') < 0) return false;
+    if (page.indexOf('assets/app.js?v=' + live) < 0) return false;
+    return true;
+  }
+
   function check() {
     if (checking || leaving) return;
     if (navigator.onLine === false) return;
@@ -56,8 +81,12 @@
       var live = versions[0];
       var bundled = versions[1];
       if (!live || live === bundled) return;
-      leaving = true;
-      location.replace(LIVE + '?v=' + encodeURIComponent(live) + (location.hash || ''));
+
+      return getPage(LIVE + 'index.html' + stamp()).then(function (page) {
+        if (!isWhole(page, live)) return;
+        leaving = true;
+        location.replace(LIVE + '?v=' + encodeURIComponent(live) + (location.hash || ''));
+      });
     }).catch(function () {
       /* offline, or the site cannot be reached: keep the copy in the app */
     }).then(function () {

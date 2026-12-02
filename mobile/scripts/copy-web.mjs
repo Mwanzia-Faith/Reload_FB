@@ -9,8 +9,9 @@
    Two files ship only inside the app and are added to the pages here:
      native-links.js — hands Call, WhatsApp and Directions to the phone
      live-sync.js    — reloads the app from the live site when the site
-                       has a newer version, so a change to the website
-                       reaches an installed app without a new build
+                       has a newer version and that page is whole, so a
+                       change to the website reaches an installed app
+                       without a new build, and a broken deploy does not
 
    Nothing here touches the live site.
 -------------------------------------------------------------------*/
@@ -50,7 +51,7 @@ async function main() {
   /* Early, so the app can hand itself over to the live site before it
      draws the copy it was installed with. */
   if (!index.includes('live-sync.js')) {
-    index = index.replace('</head>', '<script src="assets/live-sync.js?v=2"></script>\n</head>');
+    index = index.replace('</head>', '<script src="assets/live-sync.js?v=3"></script>\n</head>');
   }
   if (!index.includes('native-links.js')) {
     index = index.replace('</body>', '<script src="assets/native-links.js?v=2" defer></script>\n</body>');
