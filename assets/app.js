@@ -345,16 +345,48 @@
   function writeStore(key, val) {
     try { localStorage.setItem(key, JSON.stringify(val)); } catch (x) {}
   }
-  function remindPrefs() {
+  var DEFAULT_OPEN = '08:00';
+  var DEFAULT_CLOSE = '18:00';
+  var NOON = 12 * 60;
+  function isHM(s) { return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(s || '')); }
+  function maskTime(s) { return isHM(s) ? String(s) : ''; }
+  function hmToMins(s) { var p = String(s).split(':'); return Number(p[0]) * 60 + Number(p[1]); }
+  /* The times are the partner's own: the ones saved on the listing first, then
+     this browser's copy, then 8:00–18:00. */
+  function remindPrefs(c) {
     var p = readStore(REMIND_PREFS, null) || {};
-    return { on: p.on !== false, time: /^\d\d:\d\d$/.test(String(p.time || '')) ? p.time : '08:00' };
+    return {
+      on: p.on !== false,
+      open: maskTime(c && c.remindOpen) || maskTime(p.open) || DEFAULT_OPEN,
+      close: maskTime(c && c.remindClose) || maskTime(p.close) || DEFAULT_CLOSE
+    };
   }
-  function remindedToday(id) {
-    return !!readStore(REMIND_SEEN, {})[id + ':' + todayKey()];
+  /* The three moments a partner hears about today's status, in the order they
+     fall: when they said they open, at noon (only when noon comes while they
+     are open), and when they said they close. A business that opens after noon
+     never gets a noon nudge — the day has not started for it yet. */
+  function remindSlots(c) {
+    var p = remindPrefs(c);
+    var open = hmToMins(p.open), close = hmToMins(p.close);
+    var out = [{ key: 'open', at: open }];
+    if (open < NOON && close > NOON) out.push({ key: 'noon', at: NOON });
+    if (close > open) out.push({ key: 'close', at: close });
+    return out.sort(function (a, b) { return a.at - b.at; });
   }
-  function markReminded(id) {
+  function dueRemindSlot(c) {
+    var n = new Date();
+    var mins = n.getHours() * 60 + n.getMinutes();
+    var pick = null;
+    remindSlots(c).forEach(function (s) { if (mins >= s.at) pick = s; });
+    return pick;
+  }
+  function remindKey(id, slot) { return id + ':' + slot + ':' + todayKey(); }
+  function remindedToday(id, slot) {
+    return !!readStore(REMIND_SEEN, {})[remindKey(id, slot)];
+  }
+  function markReminded(id, slot) {
     var s = readStore(REMIND_SEEN, {});
-    s[id + ':' + todayKey()] = 1;
+    s[remindKey(id, slot)] = 1;
     writeStore(REMIND_SEEN, s);
   }
   function updatedToday(c) {
@@ -396,9 +428,9 @@
       var b = e.target.closest('[data-remind]');
       if (!b) return;
       var what = b.getAttribute('data-remind');
-      if (what === 'later') { markReminded(c.id); closeModal(); toast('We will ask again next time you open your console.'); return; }
+      if (what === 'later') { markReminded(c.id, 'prompt'); closeModal(); toast('We will ask again next time you open your console.'); return; }
       if (what === 'details') {
-        markReminded(c.id);
+        markReminded(c.id, 'prompt');
         closeModal();
         var form = $('status-form');
         if (form) { form.scrollIntoView({ block: 'center' }); var w = form.querySelector('#st-wait'); if (w) w.focus(); }
@@ -412,7 +444,7 @@
         busy: c.busy || 0,
         note: c.note || ''
       }).then(function () {
-        markReminded(c.id);
+        markReminded(c.id, 'prompt');
         toast(what === 'open' ? 'Open now — people see it immediately.' : 'Closed today — people see it immediately.');
         closeModal();
         renderProvider();
@@ -423,29 +455,30 @@
     });
   }
 
-  function remStateText(email, live) {
-    if (live) return '<strong>On.</strong> We email ' + esc(email) + ' at 8:00 on a day you are open, if today\u2019s status is still missing.';
+  function remStateText(email, live, open, close) {
+    if (live) return '<strong>On.</strong> We email ' + esc(email) + ' at ' + esc(open || DEFAULT_OPEN) + ', again at noon if it is still missing, and at ' + esc(close || DEFAULT_CLOSE) + ', on a day you are open.';
     if (email) return '<strong>Paused.</strong> We have ' + esc(email) + ' saved, but the tick below is off, so no email is sent.';
     return '<strong>Not on yet.</strong> Save an address below and tick \u201cEmail me when I forget\u201d \u2014 that is all it needs.';
   }
 
   function reminderCard(c) {
-    var p = remindPrefs();
+    var p = remindPrefs(c);
     var remAddr = c.remindEmail || '';
     var remLive = !!remAddr && c.remindOn !== false;
     return '<section class="prov-card stack">' +
       '<h3><svg class="ic"><use href="#i-bell"/></svg> Daily reminder</h3>' +
-      '<p class="hint">Today\'s status is what people see first. Front Belt asks once a day when it is missing — and only on the days you tick as working days, never on a day you are closed.</p>' +
+      '<p class="hint">Today\'s status is what people see first. On a day you tick as a working day, Front Belt nudges you when you said you open, at noon if the status is still missing, and when you said you close. Never on a day you are closed.</p>' +
       '<div class="reminder-set">' +
       '<label><input type="checkbox" id="rem-on"' + (p.on ? ' checked' : '') + '> Remind me every day</label>' +
-      '<label>At <input type="time" id="rem-time" value="' + esc(p.time) + '"></label>' +
+      '<label>I open at <input type="time" id="rem-open" value="' + esc(p.open) + '"></label>' +
+      '<label>I close at <input type="time" id="rem-close" value="' + esc(p.close) + '"></label>' +
       '<button class="btn btn-ghost btn-sm" type="button" id="rem-perm"><svg class="ic"><use href="#i-bell"/></svg> Allow phone notifications</button>' +
       '</div>' +
-      '<p class="hint">The reminder appears when you open Front Belt, and as a phone notification at the time you choose while it is open in a tab or on your home screen.</p>' +
+      '<p class="hint">The reminder appears when you open Front Belt, and as a phone notification at your opening time, at noon if it is still missing, and at your closing time, while it is open in a tab or on your home screen. The times below are the ones used, so they must match when you actually open and close.</p>' +
       '<div class="remmail">' +
       '<h4><svg class="ic"><use href="#i-bell"/></svg> Email reminder</h4>' +
-      '<p class="rem-state' + (remLive ? ' on' : '') + '" id="rem-state">' + remStateText(remAddr, remLive) + '</p>' +
-      '<p class="hint">This is the one that reaches you even when Front Belt is closed. On a day you are open, if today\'s status is still missing we email you at 8:00, and once more in the afternoon if it is still missing by then. One line, with a link straight back here. Days you are closed are skipped.</p>' +
+      '<p class="rem-state' + (remLive ? ' on' : '') + '" id="rem-state">' + remStateText(remAddr, remLive, p.open, p.close) + '</p>' +
+      '<p class="hint">This is the one that reaches you even when Front Belt is closed. On a day you are open, if today\'s status is still missing we email you at your opening time, again at noon if it is still missing then, and once more at your closing time. One line each, with a link straight back here. Days you are closed are skipped.</p>' +
       '<label>Send it to<input class="field" id="rem-email" type="email" autocomplete="email" value="' + esc(c.remindEmail || (me && me.email) || '') + '" placeholder="you@example.com"></label>' +
       '<label class="chipcheck"><input type="checkbox" id="rem-mail"' + (c.remindOn === false ? '' : ' checked') + '> Email me when I forget</label>' +
       '<button class="btn btn-ghost btn-sm" type="button" id="rem-save"><svg class="ic"><use href="#i-check"/></svg> Save email reminders</button>' +
@@ -458,6 +491,35 @@
     var mailEl = root.querySelector('#rem-mail');
     var mailBtn = root.querySelector('#rem-save');
     var stateEl = root.querySelector('#rem-state');
+    var on = root.querySelector('#rem-on');
+    var openEl = root.querySelector('#rem-open');
+    var closeEl = root.querySelector('#rem-close');
+    var perm = root.querySelector('#rem-perm');
+    if (!on || !openEl || !closeEl) return;
+
+    function times() {
+      var open = maskTime(openEl.value) || DEFAULT_OPEN;
+      var close = maskTime(closeEl.value) || DEFAULT_CLOSE;
+      return { open: open, close: close, ok: close > open };
+    }
+    function keep() {
+      var t = times();
+      writeStore(REMIND_PREFS, { on: !!on.checked, open: t.open, close: t.close });
+      return t;
+    }
+    function persist() {
+      if (!provClinicId) return Promise.resolve();
+      if (mailEl && mailEl.checked && !emailEl.value.trim()) return Promise.resolve();
+      var t = keep();
+      if (!t.ok) { toast('Your closing time must be after your opening time.'); return Promise.resolve(); }
+      return FB.setReminders(provClinicId, {
+        email: emailEl.value.trim(),
+        on: mailEl ? !!mailEl.checked : false,
+        open: t.open,
+        close: t.close
+      }).catch(function (err) { toast(err.message); });
+    }
+
     if (emailEl && mailEl && mailBtn) {
       mailBtn.addEventListener('click', function () {
         var email = emailEl.value.trim();
@@ -465,15 +527,18 @@
           toast('Type the email address the reminder should go to.');
           return;
         }
+        var t = times();
+        if (!t.ok) { toast('Your closing time must be after your opening time.'); return; }
         mailBtn.disabled = true;
-        FB.setReminders(provClinicId, { email: email, on: !!mailEl.checked }).then(function () {
+        FB.setReminders(provClinicId, { email: email, on: !!mailEl.checked, open: t.open, close: t.close }).then(function () {
           mailBtn.disabled = false;
+          keep();
           if (stateEl) {
             var live = !!mailEl.checked && !!email;
             stateEl.className = 'rem-state' + (live ? ' on' : '');
-            stateEl.innerHTML = remStateText(email, live);
+            stateEl.innerHTML = remStateText(email, live, t.open, t.close);
           }
-          toast(mailEl.checked ? 'Reminder email saved — we will write to ' + email + '.' : 'Email reminders are off.');
+          toast(mailEl.checked ? 'Reminder email saved — we will write to ' + email + ' at ' + t.open + ', noon and ' + t.close + '.' : 'Email reminders are off.');
         }).catch(function (err) {
           mailBtn.disabled = false;
           toast(err.message);
@@ -481,15 +546,9 @@
       });
     }
 
-    var on = root.querySelector('#rem-on');
-    var time = root.querySelector('#rem-time');
-    var perm = root.querySelector('#rem-perm');
-    if (!on || !time) return;
-    function save() {
-      writeStore(REMIND_PREFS, { on: !!on.checked, time: time.value || '08:00' });
-    }
-    on.addEventListener('change', save);
-    time.addEventListener('change', save);
+    on.addEventListener('change', function () { keep(); persist(); });
+    openEl.addEventListener('change', function () { keep(); persist(); });
+    closeEl.addEventListener('change', function () { keep(); persist(); });
     if (!perm) return;
     if (!('Notification' in window)) { perm.hidden = true; return; }
     if (Notification.permission === 'granted') {
@@ -502,7 +561,7 @@
         if (r === 'granted') {
           perm.textContent = 'Phone notifications are on';
           perm.disabled = true;
-          toast('Notifications allowed. The reminder will arrive at ' + (remindPrefs().time) + '.');
+          toast('Notifications allowed. The reminder will arrive at ' + (maskTime(openEl.value) || DEFAULT_OPEN) + ', noon and ' + (maskTime(closeEl.value) || DEFAULT_CLOSE) + '.');
         } else {
           toast('No notification permission — the reminder will still appear in the console.');
         }
@@ -512,31 +571,34 @@
 
   function checkReminderClock() {
     if (!me || (me.role !== 'provider' && me.role !== 'admin')) return;
-    /* on the console the pop-up already asks, so do not also buzz */
-    var r = currentRoute();
-    if (r === 'partner' || r === 'provider') return;
     var c = clinicForMe();
     if (!needsStatus(c)) return;
-    var p = remindPrefs();
+    var p = remindPrefs(c);
     if (!p.on) return;
-    var hm = p.time.split(':');
-    var now = new Date();
-    if (now.getHours() * 60 + now.getMinutes() < Number(hm[0]) * 60 + Number(hm[1])) return;
-    if (remindedToday(c.id)) return;
-    markReminded(c.id);
+    var slot = dueRemindSlot(c);
+    if (!slot) return;
+    if (remindedToday(c.id, slot.key)) return;
+    markReminded(c.id, slot.key);
+
+    var name = c.name || 'your business';
+    var body = slot.key === 'noon'
+      ? 'It is noon and ' + name + ' still has no status for today. One tap keeps your listing current.'
+      : slot.key === 'close'
+        ? name + ' has no status for today — did it open? One tap keeps your listing current.'
+        : 'Has ' + name + ' opened today? One tap keeps your listing current.';
 
     if ('Notification' in window && Notification.permission === 'granted') {
       try {
         var n = new Notification('Front Belt · update your status', {
-          body: 'Has ' + (c.name || 'your business') + ' opened today? One tap keeps your listing current.',
+          body: body,
           icon: 'assets/icon-192.png',
-          tag: 'frontbelt-status'
+          tag: 'frontbelt-status-' + slot.key
         });
         n.onclick = function () { window.focus(); location.hash = '#/provider'; n.close(); };
         return;
       } catch (x) { /* fall through to the in-app toast */ }
     }
-    toast('Time to update today’s status — it takes under a minute.');
+    toast(body);
   }
 
   function startReminderClock() {

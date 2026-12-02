@@ -1,19 +1,19 @@
 name: Daily status reminders
 
 # Emails a Health partner whose listing has no status for today, on a day they
-# are open: once in the morning, and once again in the afternoon if it is still
-# missing. The job reads the published listings (public read, same as the site)
-# and sends through Brevo. Without the BREVO_API_KEY secret it only prints the
-# list, so it is safe to run before setup.
+# are open: at the time they told us they open, again at noon if it is still
+# missing, and again at the time they told us they close. The job reads the
+# published listings (public read, same as the site) and sends through Brevo.
+# Without the BREVO_API_KEY secret it only prints the list, so it is safe to
+# run before setup.
 
 on:
   schedule:
-    # East Africa Time is UTC+3. GitHub starts scheduled runs on a best-effort
-    # queue and can be hours late, so each reminder is offered three times: the
-    # script reads the Nairobi clock at run time (morning before 12:00,
-    # afternoon after) and the cache below stops the same one going out twice.
-    - cron: '0 4,5,6 * * *' # 07:00, 08:00, 09:00 EAT — the morning reminder
-    - cron: '0 12,13,14 * * *' # 15:00, 16:00, 17:00 EAT — the afternoon one
+    # East Africa Time is UTC+3. The partners choose their own opening and
+    # closing times, so runs are frequent: the script reads the Nairobi clock
+    # at run time, works out which of that listing's three nudges is due, and
+    # the cache below stops the same nudge reaching anyone twice.
+    - cron: '*/15 2-19 * * *' # every 15 min, 05:00–22:45 EAT
   workflow_dispatch:
     inputs:
       dry_run:

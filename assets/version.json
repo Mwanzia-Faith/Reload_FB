@@ -1,5 +1,5 @@
 {
-  "app": "2026-11-28.1",
+  "app": "2026-12-02.1",
   "icon": "buckle-f-2",
-  "note": "the reminder goes out at 8:00 and again in the afternoon if the status is still missing"
+  "note": "reminders arrive at the partner's own opening time, at noon if the status is still missing, and at their closing time"
 }

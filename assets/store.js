@@ -485,7 +485,15 @@
       if (opts.on && !email) {
         return Promise.reject(new Error('Type the email address the reminder should go to.'));
       }
-      return setField(id, { remindEmail: email, remindOn: !!opts.on });
+      /* the times the partner actually opens and closes, so the reminders
+         arrive then instead of at a time we guessed */
+      var hm = function (t) { return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || '')); };
+      var open = hm(opts.open) ? String(opts.open) : '08:00';
+      var close = hm(opts.close) ? String(opts.close) : '18:00';
+      if (close <= open) {
+        return Promise.reject(new Error('Your closing time must be after your opening time.'));
+      }
+      return setField(id, { remindEmail: email, remindOn: !!opts.on, remindOpen: open, remindClose: close });
     },
 
     /* the partner's plan: Trial, Basic or Premier. A team action — a partner

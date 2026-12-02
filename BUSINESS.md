@@ -49,7 +49,7 @@ Every approved listing gets **one month free**, counted from the approval date. 
 
 The 12-month price is two six-month periods on one invoice — no discount, so do not advertise one.
 
-**The daily nudge:** a partner opening the console with no status for today is asked once, with "Open now" / "Closed today" that save in one tap; they can set a reminder time and allow a phone notification. A true background push (app closed) needs a scheduled Cloud Function with FCM — not built yet. Charge in KES (M-PESA prompt or paybill) and invoice in USD for partners paying from outside Kenya.
+**The daily nudge:** a partner opening the console with no status for today is asked once, with "Open now" / "Closed today" that save in one tap. They set the time they open and the time they close, and allow a phone notification or an email: the nudge arrives at their opening time, again at noon if the status is still missing, and once more at their closing time. A true background push (app closed, no browser tab) needs a scheduled Cloud Function with FCM — not built yet. Charge in KES (M-PESA prompt or paybill) and invoice in USD for partners paying from outside Kenya.
 
 Why these prices: they sit under a week of boosted Instagram posts, and a single extra customer a month covers them for a salon or pharmacy. Priced in KES, charged by M-PESA, cancellable when the term ends.
 

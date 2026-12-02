@@ -2,33 +2,32 @@
 /* ------------------------------------------------------------------
    Front Belt — the reminder that reaches a partner who never opens the site.
 
-   Run several times a day by .github/workflows/status-reminders.yml. What it
+   Run every 15 minutes by .github/workflows/status-reminders.yml. What it
    does:
 
      1. reads every published listing straight from Firestore's REST API —
         the same public read the website itself does, so no extra keys
-     2. decides in East Africa Time which Health listings are due a nudge:
-        today is one of the partner's working days, and today's status is
-        still missing
+     2. works out, in East Africa Time, which of the three nudges is due for
+        each Health listing today: the one at the time the partner said they
+        open, the one at noon if the status is still missing, and the one at
+        the time they said they close. Nothing is sent on a day the partner
+        is closed, or once today's status has been saved.
      3. emails that partner through Brevo
-     4. does it twice: once in the morning, and again in the afternoon if the
-        status is *still* missing — the second one says so plainly
+     4. never sends the same nudge twice on the same day, even though a run
+        can be repeated: the slots already sent are recorded per listing in
+        .reminder-state.json (carried between runs by the workflow's cache)
 
-   The clock at run time picks which of the two messages goes out, not the
-   schedule. GitHub starts scheduled runs late — often by hours — so a run
-   meant for 08:00 that starts at 17:00 must not say "Good morning": it
-   becomes the afternoon nudge instead.
-
-   Because a nudge can therefore be tried more than once in its window, the
-   run records the slots it has sent in .reminder-state.json (carried between
-   runs by the workflow's cache) and never sends the same one twice a day.
+   The clock at run time picks which nudge goes out, not the schedule.
+   GitHub starts scheduled runs late — often by many minutes — so the script
+   asks "which of the three times has already passed and not been sent?"
+   instead of assuming the run is on time.
 
    With no BREVO_API_KEY (or DRY_RUN=1) it sends nothing and prints who it
    would have emailed — which is how it is safe to run before setup.
 
    --test-to=you@example.com sends one real message now (subject marked
    [Test]) through the same call, ignoring who is due, so the key and sender
-   can be proved without waiting for a morning where a status is missing.
+   can be proved without waiting for a day where a status is missing.
 -------------------------------------------------------------------*/
 import { readFileSync, writeFileSync } from 'node:fs';
 
@@ -86,20 +85,20 @@ async function publishedListings(cfg) {
 /* ---------- dates, in the timezone the partners live in ---------- */
 const dateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
 const dayFmt = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short' });
-const hourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', hour12: false });
+const minuteFmt = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false });
 const DAY = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 const DAY_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 const dayKey = (d) => dateFmt.format(d);                 // 2026-11-24
 const weekday = (d) => DAY[dayFmt.format(d)];            // 0..6
-const hourOf = (d) => Number(hourFmt.format(d)) % 24;     // 0..23 in Nairobi
+const minuteOf = (d) => { const p = minuteFmt.format(d).split(':').map(Number); return p[0] * 60 + p[1]; };
 
 function workDays(c) {
   const d = Array.isArray(c.openDays) ? c.openDays.map(Number).filter((n) => n >= 0 && n <= 6) : [];
   return d.length ? d : [0, 1, 2, 3, 4, 5, 6];
 }
 
-/* a listing is due when it is open today and today has no status yet */
+/* a listing is due at all when it is open today and today has no status yet */
 function isDue(c, now) {
   if (String(c.category || '') !== 'health') return false;
   if (c.reviewState && c.reviewState !== 'approved') return false;
@@ -111,18 +110,44 @@ function isDue(c, now) {
   return dayKey(new Date(c.lastStatusAt)) !== dayKey(now);
 }
 
-/* ---------- which nudge is this run? ----------
-   Morning before 12:00, afternoon after it, and nothing outside 07:00–21:00:
-   a nudge that only starts at half past nine at night is not worth sending. */
-function slotFor(now) {
-  const h = hourOf(now);
-  if (h < 7 || h >= 21) return null;
-  return h < 12 ? 'morning' : 'evening';
+/* ---------- the partner's own times ----------
+   8:00–18:00 stands in for a listing saved before these times existed, so
+   it keeps being reminded and only starts choosing its hours afterwards. */
+const NOON = 12 * 60;
+function isHM(t) { return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || '')); }
+function mins(t) { const p = String(t).split(':'); return Number(p[0]) * 60 + Number(p[1]); }
+function remindTimes(c) {
+  return {
+    open: isHM(c.remindOpen) ? c.remindOpen : '08:00',
+    close: isHM(c.remindClose) ? c.remindClose : '18:00'
+  };
+}
+/* The three moments, in the order they fall. Noon only counts while the
+   partner is open then: a business opening at 14:00 is not asked at noon
+   about a day that has not started. */
+function slotsFor(c) {
+  const t = remindTimes(c);
+  const open = mins(t.open), close = mins(t.close);
+  const out = [{ key: 'open', at: open, time: t.open }];
+  if (open < NOON && close > NOON) out.push({ key: 'noon', at: NOON, time: '12:00' });
+  if (close > open) out.push({ key: 'close', at: close, time: t.close });
+  return out.sort((a, b) => a.at - b.at);
 }
 
-/* ---------- the once-a-day guard ----------
-   Three scheduled runs offer each nudge, so a late start is caught by the
-   next one. This file stops the partner hearing the same nudge twice. */
+/* which nudge is this run? The latest one whose time has already passed,
+   and nothing outside 05:00–23:00 — a run that only starts at midnight is
+   not worth sending. */
+function dueSlot(c, now) {
+  const m = minuteOf(now);
+  if (m < 5 * 60 || m > 22 * 60 + 59) return null;
+  let pick = null;
+  for (const s of slotsFor(c)) if (m >= s.at) pick = s;
+  return pick;
+}
+
+/* ---------- the once-a-day guard, per listing ----------
+   Several scheduled runs offer each nudge, and GitHub can be late, so the
+   same nudge must not reach a partner twice. */
 function readState() {
   try {
     const raw = JSON.parse(readFileSync(STATE_PATH, 'utf8'));
@@ -131,20 +156,24 @@ function readState() {
     return {};
   }
 }
-function sentToday(state, day, slot) {
-  const slots = state[day];
+function sentToday(state, day, id, slot) {
+  const d = state[day];
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+  const slots = d[id];
   return Array.isArray(slots) && slots.includes(slot);
 }
-function recordSend(state, day, slot) {
+function recordSend(state, day, id, slot) {
   const cutoff = Date.now() - 4 * 86400000;
   const next = {};
   for (const d of Object.keys(state)) {
     const t = Date.parse(d + 'T00:00:00Z');
-    if (!Number.isNaN(t) && t >= cutoff) next[d] = state[d];
+    if (!Number.isNaN(t) && t >= cutoff && state[d] && typeof state[d] === 'object' && !Array.isArray(state[d])) next[d] = state[d];
   }
-  const slots = Array.isArray(next[day]) ? next[day].slice() : [];
+  const today = next[day] || {};
+  const slots = Array.isArray(today[id]) ? today[id].slice() : [];
   if (!slots.includes(slot)) slots.push(slot);
-  next[day] = slots;
+  today[id] = slots;
+  next[day] = today;
   try {
     writeFileSync(STATE_PATH, JSON.stringify(next));
   } catch (err) {
@@ -153,22 +182,37 @@ function recordSend(state, day, slot) {
 }
 
 /* ---------- the email ---------- */
+function clockText(t) {
+  const p = String(t).split(':');
+  const h = Number(p[0]);
+  return (h % 12 || 12) + ':' + p[1] + ' ' + (h < 12 ? 'am' : 'pm');
+}
+
 function emailFor(c, slot) {
+  const t = remindTimes(c);
   const name = c.name || 'your business';
   const link = APP_URL.replace(/\/$/, '') + '/#/partner';
-  const evening = slot === 'evening';
-  const subject = evening
-    ? `Still no status for ${name} today`
-    : `Today's status for ${name} is still missing`;
-  const greeting = evening ? 'Hello again,' : 'Good morning,';
+  const subject = slot.key === 'open'
+    ? `Has ${name} opened today?`
+    : slot.key === 'noon'
+      ? `Still no status for ${name} today`
+      : `No status for ${name} today — did it open?`;
+  const greeting = slot.key === 'open' ? 'Hello,' : 'Hello again,';
   /* the name is escaped separately, so a business called "Kariuki & Sons"
      cannot break the HTML of its own reminder */
-  const opening = evening
-    ? ' still shows "not updated today" to everyone searching near it. We asked this morning and it has not been updated yet — it takes under a minute to fix:'
-    : ' shows "not updated today" to everyone searching near it. It takes under a minute to fix:';
-  const closedNote = evening
-    ? 'If you are already closed for the day, tap "Closed today" — one tap, and tomorrow starts from a clean status.'
+  const opening = slot.key === 'open'
+    ? ` — you told us you open at ${clockText(t.open)}, and today's status is still missing. It shows "not updated today" to everyone searching near it. It takes under a minute to fix:`
+    : slot.key === 'noon'
+      ? ` — it is past noon and today's status is still missing, so it still shows "not updated today" to everyone searching near it. It takes under a minute to fix:`
+      : ` — this is the time you told us you close, and today's status was never updated. It still shows "not updated today" to everyone searching near it. It takes under a minute to fix:`;
+  const closedNote = slot.key === 'close'
+    ? 'If you did open today, tap "Open now" (it stays for the whole day) or "Closed today" — either one is one tap, and tomorrow starts from a clean status.'
     : 'If you are not opening today and it is normally a working day, tap "Closed today" — it is one tap and customers stop wondering.';
+  const later = slot.key === 'open'
+    ? `We will write again at noon and at ${clockText(t.close)} only if today's status is still missing then.`
+    : slot.key === 'noon'
+      ? `We will write once more at ${clockText(t.close)} only if today's status is still missing then.`
+      : '';
   const text = [
     greeting,
     '',
@@ -178,6 +222,7 @@ function emailFor(c, slot) {
     '2. Tap "Open now" or "Closed today"',
     '',
     closedNote,
+    ...(later ? ['', later] : []),
     '',
     'Days you tick as closed in your console are never counted as missed, and this reminder is not sent on them.',
     '',
@@ -189,6 +234,7 @@ function emailFor(c, slot) {
   <p><strong>${escapeHtml(name)}</strong>${escapeHtml(opening)}</p>
   <p style="margin:22px 0"><a href="${link}" style="background:#12305A;color:#fff;text-decoration:none;padding:12px 20px;border-radius:8px;font-weight:600;display:inline-block">Open my console</a></p>
   <p>${closedNote}</p>
+  ${later ? `<p style="color:#5b6b7a;font-size:14px">${escapeHtml(later)}</p>` : ''}
   <p style="color:#5b6b7a;font-size:14px">Days you tick as closed in your console are never counted as missed, and this reminder is not sent on them.</p>
   <p style="color:#5b6b7a;font-size:14px">&mdash; Front Belt<br>You get this because your listing asked for an email reminder. Turn it off in your console under <em>Daily reminder</em>.</p>
 </div>`;
@@ -244,28 +290,45 @@ if (process.argv.includes('--self-test')) {
     if (got !== expected) bad++;
     console.log(`${got === expected ? 'ok  ' : 'FAIL'} ${label}: ${got ? 'emailed' : 'skipped'}`);
   }
-  /* the clock decides which nudge a run is, so the boundaries matter */
-  const at = (h) => new Date(Date.UTC(2026, 10, 28, h - 3, 0, 0));
+  /* the clock decides which nudge a run is, so the times matter */
+  const at = (h, m) => new Date(Date.UTC(2026, 10, 28, h - 3, m || 0, 0));
+  const hours = { remindOpen: '08:00', remindClose: '18:00' };
   const slots = [
-    ['06:00 EAT — too early', at(6), null],
-    ['07:00 EAT — morning', at(7), 'morning'],
-    ['08:00 EAT — morning', at(8), 'morning'],
-    ['11:59 EAT — still morning', at(11), 'morning'],
-    ['12:00 EAT — afternoon', at(12), 'evening'],
-    ['16:00 EAT — afternoon', at(16), 'evening'],
-    ['20:59 EAT — late afternoon', at(20), 'evening'],
-    ['21:00 EAT — too late to send', at(21), null]
+    ['06:30 EAT — before opening', at(6, 30), null],
+    ['08:00 EAT — opening time', at(8, 0), 'open'],
+    ['11:59 EAT — still the opening nudge', at(11, 59), 'open'],
+    ['12:00 EAT — noon', at(12, 0), 'noon'],
+    ['17:59 EAT — the noon nudge', at(17, 59), 'noon'],
+    ['18:00 EAT — closing time', at(18, 0), 'close'],
+    ['22:30 EAT — still the closing nudge', at(22, 30), 'close'],
+    ['23:15 EAT — too late to send', at(23, 15), null]
   ];
   for (const [label, when, expected] of slots) {
-    const got = slotFor(when);
-    if (got !== expected) bad++;
-    console.log(`${got === expected ? 'ok  ' : 'FAIL'} ${label}: ${got || 'skipped'}`);
+    const got = dueSlot(hours, when);
+    const key = got ? got.key : null;
+    if (key !== expected) bad++;
+    console.log(`${key === expected ? 'ok  ' : 'FAIL'} ${label}: ${key || 'skipped'}`);
   }
-  const guard = { '2026-11-28': ['morning'] };
+  /* a business that opens at 14:00 is not asked at noon */
+  const late = { remindOpen: '14:00', remindClose: '20:00' };
+  const lateCases = [
+    ['late opener · 12:00 — not open yet, no noon nudge', at(12, 0), null],
+    ['late opener · 14:00 — opening time', at(14, 0), 'open'],
+    ['late opener · 16:00 — the opening nudge is the latest', at(16, 0), 'open'],
+    ['late opener · 20:00 — closing time', at(20, 0), 'close']
+  ];
+  for (const [label, when, expected] of lateCases) {
+    const got = dueSlot(late, when);
+    const key = got ? got.key : null;
+    if (key !== expected) bad++;
+    console.log(`${key === expected ? 'ok  ' : 'FAIL'} ${label}: ${key || 'skipped'}`);
+  }
+  const guard = { '2026-11-28': { c1: ['noon'] } };
   const guardCases = [
-    ['morning already sent today', sentToday(guard, '2026-11-28', 'morning'), true],
-    ['afternoon still allowed after the morning one', sentToday(guard, '2026-11-28', 'evening'), false],
-    ['a new day starts clean', sentToday(guard, '2026-11-29', 'morning'), false]
+    ['the noon nudge already went to this listing', sentToday(guard, '2026-11-28', 'c1', 'noon'), true],
+    ['the closing nudge is still allowed', sentToday(guard, '2026-11-28', 'c1', 'close'), false],
+    ['another listing is unaffected', sentToday(guard, '2026-11-28', 'c2', 'noon'), false],
+    ['a new day starts clean', sentToday(guard, '2026-11-29', 'c1', 'noon'), false]
   ];
   for (const [label, got, expected] of guardCases) {
     if (got !== expected) bad++;
@@ -284,23 +347,13 @@ if (!cfg.apiKey || !cfg.projectId) {
 
 const now = new Date();
 const today = dayKey(now);
-console.log(`Front Belt reminders · ${today} (${DAY_LONG[weekday(now)]}) · ${TZ} · ${String(hourOf(now)).padStart(2, '0')}:00`);
+console.log(`Front Belt reminders · ${today} (${DAY_LONG[weekday(now)]}) · ${TZ} · ${minuteFmt.format(now)}`);
 /* the From line in the log, so every run shows the name and address a partner
    will actually see — and a SENDER_EMAIL secret set to something else is
    visible here instead of being discovered in an inbox */
 console.log(`from: ${SENDER_NAME} <${SENDER_EMAIL}>`);
 
 const state = readState();
-const slot = slotFor(now);
-if (!slot) {
-  console.log(`It is ${hourOf(now)}:00 in Nairobi — outside the 07:00–21:00 window, so no reminder is sent.`);
-} else {
-  console.log(`this run is the ${slot} reminder`);
-  if (sentToday(state, today, slot)) {
-    console.log(`the ${slot} reminder already went out today — nothing to do.`);
-    if (!DRY) process.exit(0);
-  }
-}
 
 let listings;
 try {
@@ -327,12 +380,12 @@ if (testArg) {
     process.exit(1);
   }
   const sample = listings.find((c) => String(c.category || '') === 'health') || { name: 'your business' };
-  const which = slot || 'morning';
-  const mail = emailFor(Object.assign({}, sample, { remindEmail: to }), which);
-  mail.subject = `[Test] ${which} reminder — ` + mail.subject;
+  const slot = dueSlot(sample, now) || slotsFor(sample)[0];
+  const mail = emailFor(Object.assign({}, sample, { remindEmail: to }), slot);
+  mail.subject = `[Test] ${slot.key} reminder — ` + mail.subject;
   try {
     await send({ remindEmail: to, name: sample.name || '' }, mail);
-    console.log(`test (${which} copy) sent → ${maskAddr(to)} — check that inbox, including spam.`);
+    console.log(`test (${slot.key} copy) sent → ${maskAddr(to)} — check that inbox, including spam.`);
   } catch (err) {
     console.error(`test failed → ${maskAddr(to)}: ${err.message}`);
     process.exit(1);
@@ -340,8 +393,11 @@ if (testArg) {
   process.exit(0);
 }
 
-const due = listings.filter((c) => isDue(c, now));
-console.log(`${listings.length} published listing(s) read, ${due.length} due the ${slot || 'no'} reminder.`);
+const due = listings
+  .filter((c) => isDue(c, now))
+  .map((c) => ({ listing: c, slot: dueSlot(c, now) }))
+  .filter((x) => x.slot && !sentToday(state, today, x.listing.id, x.slot.key));
+console.log(`${listings.length} published listing(s) read, ${due.length} due a reminder now.`);
 
 /* --explain: say why each listing was skipped, which is the question you will
    actually have the first morning nothing arrives */
@@ -354,31 +410,36 @@ if (process.argv.includes('--explain')) {
     if (!c.remindEmail) why.push('no reminder email saved');
     if (!workDays(c).includes(weekday(now))) why.push('closed today');
     if (c.lastStatusAt && dayKey(new Date(c.lastStatusAt)) === today) why.push('status already saved today');
-    console.log(`  ${c.name}: ${why.length ? 'skip — ' + why.join(', ') : 'DUE'}`);
+    if (!why.length) {
+      const s = dueSlot(c, now);
+      why.push(s
+        ? (sentToday(state, today, c.id, s.key) ? `${s.key} nudge already sent today` : `DUE now (${s.key})`)
+        : 'no nudge time has passed yet');
+    }
+    console.log(`  ${c.name}: ${why.join(', ')}`);
   }
 }
 
-if (!slot) process.exit(0);
 if (!due.length) process.exit(0);
 
 if (DRY) {
   console.log(KEY ? 'Dry run requested — nothing sent.' : 'No BREVO_API_KEY set — nothing sent. This is the list it would have emailed:');
-  due.forEach((c) => console.log(`  • ${c.name} <${maskAddr(c.remindEmail)}> — last status ${c.lastStatusAt || 'never'}`));
+  due.forEach(({ listing, slot }) => console.log(`  • ${listing.name} <${maskAddr(listing.remindEmail)}> — ${slot.key} nudge (opening ${remindTimes(listing).open}, closing ${remindTimes(listing).close})`));
   process.exit(0);
 }
 
 let failed = 0;
-for (const c of due) {
+for (const { listing, slot } of due) {
   try {
-    await send(c, emailFor(c, slot));
-    console.log(`sent (${slot}) → ${c.name} <${maskAddr(c.remindEmail)}>`);
+    await send(listing, emailFor(listing, slot));
+    recordSend(state, today, listing.id, slot.key);
+    console.log(`sent (${slot.key}) → ${listing.name} <${maskAddr(listing.remindEmail)}>`);
   } catch (err) {
     failed++;
-    console.error(`failed (${slot}) → ${c.name} <${maskAddr(c.remindEmail)}>: ${err.message}`);
+    console.error(`failed (${slot.key}) → ${listing.name} <${maskAddr(listing.remindEmail)}>: ${err.message}`);
   }
 }
 /* only a nudge that actually reached someone is written down, so a failed
    send is retried by the next scheduled run today */
-if (due.length > failed) recordSend(state, today, slot);
 console.log(`Done. ${due.length - failed} sent, ${failed} failed.`);
 process.exit(failed ? 1 : 0);
