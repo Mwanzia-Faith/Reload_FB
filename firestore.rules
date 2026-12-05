@@ -101,6 +101,75 @@ service cloud.firestore {
       }
     }
 
+    /* ---------- the food queue ----------
+       queues/{listingId} holds only counters and the partner's two settings —
+       no names, no orders — so the public may read it: that is how a customer
+       sees how many orders are ahead. Anyone may take the next ticket number
+       (the only public write, and only +1, never a jump), while the
+       business that owns the listing — or the team — sets the rest. */
+    match /queues/{listingId} {
+      allow read: if true;
+
+      allow create: if isTeam()
+        || (signedIn()
+            && get(/databases/$(database)/documents/clinics/$(listingId)).data.ownerUid == request.auth.uid)
+        || (request.resource.data.keys().hasOnly(['next', 'done', 'readyUpTo', 'minutes', 'accepting', 'ownerUid', 'listingName', 'updatedAt'])
+            && request.resource.data.done == 0
+            && request.resource.data.readyUpTo == 0
+            && request.resource.data.next >= 1
+            && request.resource.data.next <= 2
+            && request.resource.data.minutes >= 1
+            && request.resource.data.minutes <= 240
+            && request.resource.data.accepting == true);
+
+      /* a customer moves only the ticket counter, and only one step */
+      allow update: if isTeam()
+        || (signedIn()
+            && get(/databases/$(database)/documents/clinics/$(listingId)).data.ownerUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['next', 'done', 'readyUpTo', 'minutes', 'accepting', 'ownerUid', 'listingName', 'updatedAt']))
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['next', 'updatedAt'])
+            && request.resource.data.next == resource.data.next + 1
+            && request.resource.data.done == resource.data.done
+            && request.resource.data.readyUpTo == resource.data.readyUpTo
+            && request.resource.data.minutes == resource.data.minutes
+            && request.resource.data.accepting == resource.data.accepting)
+        /* a cancelled ticket at the front steps the counter over it */
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done', 'updatedAt'])
+            && request.resource.data.done == resource.data.done + 1
+            && request.resource.data.next == resource.data.next);
+
+      allow delete: if isTeam();
+    }
+
+    /* ---------- orders ----------
+       An order carries a name and what was asked for, so only the business
+       it belongs to and the team may read it. Anyone may place one; the
+       ticket holder (order ids are unguessable) may cancel it, which is the
+       only change a customer can make. */
+    match /orders/{orderId} {
+      allow read: if isTeam()
+        || (signedIn() && resource.data.ownerUid == request.auth.uid)
+        || (signedIn() && resource.data.customerUid == request.auth.uid);
+
+      allow create: if request.resource.data.status == 'waiting'
+        && request.resource.data.keys().hasOnly(['listingId', 'listingName', 'ownerUid', 'customerUid', 'name', 'item', 'status', 'no', 'createdAt'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 60
+        && request.resource.data.item is string
+        && request.resource.data.item.size() > 0
+        && request.resource.data.item.size() <= 200
+        && request.resource.data.no is int;
+
+      allow update: if isTeam()
+        || (signedIn() && resource.data.ownerUid == request.auth.uid)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && request.resource.data.status == 'cancelled');
+
+      allow delete: if isTeam();
+    }
+
     /* ---------- accounts ---------- */
 
     match /users/{uid} {

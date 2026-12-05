@@ -196,6 +196,31 @@ That signup email is itself the proof you were asking for: if that key arrives i
 
 Notes on this choice: Web3Forms' free tier is 250 submissions a month, it removes the need for a server, and the access key is public by design — it can only submit to the address it was issued for, so it cannot be abused to send from your identity. If you later want submissions stored in your own database instead of only emailed, the same handler is one place to change.
 
+## Ordering ahead: the wait time in Food
+
+Health shows a wait time because a clinic updates it by the hour. Food works the
+other way round: a bakery, pizza place or restaurant hands out **ticket numbers**,
+and the wait is the queue itself.
+
+- **A customer** opens a Food listing and taps **Get my place in the queue** — a
+  name and what they are ordering. They get a ticket number, how many orders are
+  ahead, and roughly how long that is. It updates live; the ticket is kept on
+  their own device.
+- **A partner** opens the partner console to **Orders and wait time**: the
+  tickets in the kitchen now, **Ready** and **Collected** buttons, the minutes
+  one order takes, and a switch to pause orders. The wait customers see is
+  _orders ahead × minutes per order_, so those two dials are the whole setting.
+- **What is stored:** `queues/{listingId}` holds only counters and those two
+  settings — no names — so it is public, which is how anyone can see the queue.
+  `orders` holds the name and the order, readable only by the business that owns
+  the listing and the Front Belt team.
+- **Rules:** the queue and order rules are in `firestore.rules`; **republish
+  them** in Firebase (Firestore → Rules → Publish) or ordering will be refused.
+
+If the live database drops for a moment, the site now reconnects on its own
+(2.5s, then 5, 10, 20, 30 seconds, up to twenty tries) and keeps the listings it
+already has on screen, instead of leaving sample listings until a reload.
+
 ## Telling people an update has shipped
 
 `assets/version.json` is the single switch the app checks:

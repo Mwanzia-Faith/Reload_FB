@@ -110,6 +110,13 @@
   var provClinicId = null;
   var adminFilter = { q: '', f: '' };
 
+  /* the food queue: counters by listing id, the partner's orders, and the
+     listing whose detail sheet is open (so a queue update can repaint it) */
+  var queues = {};
+  var partnerOrders = [];
+  var ordersStop = null;
+  var queuePlaceId = null;
+
   /* ---------------- small helpers ---------------- */
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (m) {
@@ -622,6 +629,7 @@
     modalOpen = false;
     document.body.style.overflow = '';
     if (pdMap) { try { pdMap.remove(); } catch (x) {} pdMap = null; }
+    queuePlaceId = null;
   }
   function confirmDialog(o) {
     return new Promise(function (resolve) {
@@ -687,7 +695,7 @@
       '<div><span>Distance</span><strong>' + (dist != null ? esc(fmtDist(dist)) : 'share location') + '</strong></div>' +
       '<div><span>Travel</span><strong>' + (dist != null ? esc(fmtTravel(dist)) : 'share location') + '</strong></div>' +
       '<div><span>Cost</span><strong>' + (c.pricing ? esc(c.pricing) : 'not given') + '</strong></div>' +
-      '<div><span>Wait</span><strong>' + esc(waitTxt) + '</strong></div>' +
+      '<div><span>Wait</span><strong>' + esc(waitText(c, waitTxt)) + '</strong></div>' +
       '</div>';
 
     pdMode = 'driving';
@@ -699,6 +707,7 @@
       (c.trust && c.trust !== 'Listed' ? '<span class="badge b-' + esc(c.trust) + '">' + esc(c.trust) + '</span>' : '') +
       '</span></div>' +
       cmpStrip +
+      (k.id === 'food' ? queueBlockHTML(c) : '') +
       '<dl class="pd-kv">' + rows + '</dl>' +
       (pinned ? '<div id="pd-map" aria-label="Map preview of ' + esc(c.name) + '"></div>' : '') +
       (pinned ? '<div class="modes" id="pd-modes">' +
@@ -719,6 +728,8 @@
       (osmURL(c) ? '<p class="hint">Start opens whichever map app your phone has. <a href="' + esc(osmURL(c)) + '" target="_blank" rel="noopener">See this place on OpenStreetMap</a>.</p>' : '');
 
     openModal(k.label + ' · ' + (c.type || 'listing'), html, 'place');
+    queuePlaceId = k.id === 'food' ? c.id : null;
+    if (k.id === 'food') paintQueue(c);
 
     var modes = $('pd-modes');
     if (modes) modes.addEventListener('click', function (e) {
@@ -906,7 +917,10 @@
       dataErr = err;
       if (!all.length) all = fallbackRows();
       setStamp();
-      setFtrMode('Database not reachable — sample listings shown.');
+      var realRows = all.filter(function (c) { return !c.sample; }).length;
+      setFtrMode(realRows
+        ? 'Database reconnecting — showing the last listings we loaded.'
+        : 'Database not reachable — showing sample listings while we keep trying.');
       if (window.console) console.warn('Clinic data:', err.message);
       renderCurrent();
       return;
@@ -921,6 +935,268 @@
     renderCurrent();
   });
 
+  /* ================================================================
+     THE FOOD QUEUE
+
+     A bakery, pizza place or restaurant hands out ticket numbers. The
+     customer places an order, sees the ticket, how many orders are ahead
+     and roughly how long that is; the partner's console moves the queue
+     on. The counters are public and hold no personal data (queues/{id}),
+     while the orders themselves are readable only by the business that
+     owns the listing and the Front Belt team.
+     ================================================================ */
+  function queueOf(id) { return queues[id] || null; }
+  function queueMinutes(q) { var m = Number(q && q.minutes); return isFinite(m) && m > 0 ? m : 10; }
+  /* next is the number the NEXT customer gets, so the orders actually
+     waiting are every ticket below it that has not been served yet */
+  function queueWaiting(q) {
+    return q ? Math.max(0, (Number(q.next) || 1) - 1 - (Number(q.done) || 0)) : 0;
+  }
+
+  /* the customer's own ticket, kept on this device: the order id is the only
+     thing needed to move it along, and it never leaves the phone */
+  function orderKey(id) { return 'frontbelt.order.' + id; }
+  function myOrder(id) {
+    try { var raw = localStorage.getItem(orderKey(id)); return raw ? JSON.parse(raw) : null; }
+    catch (e) { return null; }
+  }
+  function keepMyOrder(id, o) {
+    try {
+      if (o) localStorage.setItem(orderKey(id), JSON.stringify(o));
+      else localStorage.removeItem(orderKey(id));
+    } catch (e) { /* private mode */ }
+  }
+
+  function queueLine(c) {
+    if (catOf(c).id !== 'food') return '';
+    var q = queueOf(c.id);
+    if (!q) return '';
+    if (q.accepting === false) return '<span class="qwait off">Orders paused</span>';
+    var n = queueWaiting(q);
+    if (!n) return '<span class="qwait">No queue — order ahead</span>';
+    return '<span class="qwait">' + n + ' in the queue · ~' + (n * queueMinutes(q)) + ' min</span>';
+  }
+
+  function waitText(c, base) {
+    if (catOf(c).id !== 'food') return base;
+    var q = queueOf(c.id);
+    if (!q) return 'order ahead';
+    if (q.accepting === false) return 'paused';
+    var n = queueWaiting(q);
+    return n ? '~' + (n * queueMinutes(q)) + ' min queue' : 'no queue';
+  }
+
+  function queueBlockHTML(c) {
+    var q = queueOf(c.id);
+    var mine = myOrder(c.id);
+    var accepting = !q || q.accepting !== false;
+    var mins = queueMinutes(q);
+    var n = queueWaiting(q);
+    var head = '<h3><svg class="ic"><use href="#i-clock"/></svg> Order ahead</h3>';
+
+    var summary;
+    if (!accepting) {
+      summary = '<p class="hint">This place has paused new orders for now.' +
+        (c.phone ? ' Call them on ' + esc(c.phone) + '.' : ' Try again shortly.') + '</p>';
+    } else if (!q || !n) {
+      summary = '<p class="hint">Nothing in the queue right now — place an order and it goes straight to the kitchen.</p>';
+    } else {
+      summary = '<p class="hint"><strong>' + n + '</strong> ' + (n === 1 ? 'order' : 'orders') +
+        ' in the queue · about <strong>' + (n * mins) + ' min</strong> at roughly ' + mins + ' min an order.</p>';
+    }
+
+    var body = '';
+    if (mine) {
+      var done = Number(q && q.done) || 0;
+      var ready = Number(q && q.readyUpTo) || 0;
+      var ahead = Math.max(0, mine.no - done - 1);
+      var state = done >= mine.no ? 'done' : ready >= mine.no ? 'ready' : 'waiting';
+      var label = state === 'done' ? 'Served — enjoy it.'
+        : state === 'ready' ? 'Ready — collect it at the counter.'
+          : ahead === 0 ? 'You are next.'
+            : ahead + (ahead === 1 ? ' order' : ' orders') + ' ahead of you.';
+      var eta = state === 'done' ? '' : state === 'ready' ? 'now' : 'about ' + (ahead + 1) * mins + ' min';
+      body = '<div class="qticket ' + state + '">' +
+        '<span class="qno">#' + esc(mine.no) + '</span>' +
+        '<span class="qtxt"><strong>' + esc(label) + '</strong>' +
+        '<small>' + esc(mine.name) + ' · ' + esc(mine.item) + (eta ? ' · ' + esc(eta) : '') + '</small></span>' +
+        '<span class="qacts">' +
+        (state === 'done'
+          ? '<button class="btn btn-ghost btn-sm" type="button" data-qagain="1">Order again</button>'
+          : '<button class="btn btn-ghost btn-sm" type="button" data-qcancel="1">Cancel</button>') +
+        '</span></div>';
+    } else if (accepting) {
+      body = '<form class="qform" id="q-form" novalidate>' +
+        '<div class="grid2">' +
+        '<label>Your name<input class="field" id="q-name" maxlength="60" autocomplete="name" placeholder="Name to call" required></label>' +
+        '<label>What are you ordering?<input class="field" id="q-item" maxlength="200" placeholder="e.g. two loaves and a cake" required></label>' +
+        '</div>' +
+        '<button class="btn btn-primary" type="submit"><svg class="ic"><use href="#i-plus"/></svg> Get my place in the queue</button>' +
+        '<p class="ok-msg err" id="q-err" hidden></p>' +
+        '</form>';
+    }
+
+    return '<section class="qbox" id="pd-queue">' + head + summary + body + '</section>';
+  }
+
+  function paintQueue(c) {
+    var box = $('pd-queue');
+    if (!box) return;
+    box.outerHTML = queueBlockHTML(c);
+    var fresh = $('pd-queue');
+    if (!fresh) return;
+
+    var form = fresh.querySelector('#q-form');
+    if (form) form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var name = (fresh.querySelector('#q-name').value || '').trim();
+      var item = (fresh.querySelector('#q-item').value || '').trim();
+      var errBox = fresh.querySelector('#q-err');
+      var btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spin"></span> Sending…';
+      FB.placeOrder(c, { name: name, item: item }).then(function (r) {
+        keepMyOrder(c.id, { id: r.id, no: r.no, listingId: c.id, name: name, item: item, at: new Date().toISOString() });
+        toast('You are ticket #' + r.no + ' in the queue.');
+        paintQueue(c);
+      }).catch(function (err) {
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+        btn.disabled = false;
+        btn.innerHTML = 'Get my place in the queue';
+      });
+    });
+
+    fresh.addEventListener('click', function (e) {
+      var cancel = e.target.closest('[data-qcancel]');
+      var again = e.target.closest('[data-qagain]');
+      if (cancel) {
+        var mine = myOrder(c.id);
+        if (!mine) return;
+        FB.cancelOrder(mine, c.id).then(function () {
+          keepMyOrder(c.id, null);
+          toast('Order cancelled.');
+          paintQueue(c);
+        }).catch(function (err) { toast(err.message); });
+      } else if (again) {
+        keepMyOrder(c.id, null);
+        paintQueue(c);
+      }
+    });
+  }
+
+  /* the partner's side: the two dials, and the tickets in the kitchen now */
+  function paintProviderQueue(c) {
+    var box = $('prov-queue');
+    if (!box) return;
+    var q = queueOf(c.id) || { next: 1, done: 0, readyUpTo: 0, minutes: 10, accepting: true };
+    var n = queueWaiting(q);
+    var mins = queueMinutes(q);
+    var live = partnerOrders.filter(function (o) {
+      return o.listingId === c.id && o.status !== 'done' && o.status !== 'cancelled';
+    }).sort(function (a, b) { return (Number(a.no) || 0) - (Number(b.no) || 0); });
+
+    var rows = live.length ? live.map(function (o) {
+      return '<div class="prov-order">' +
+        '<span class="qno">#' + esc(o.no) + '</span>' +
+        '<span class="qtxt"><strong>' + esc(o.name) + '</strong>' +
+        '<small>' + esc(o.item) + ' · ' + esc(ago(o.createdAt)) + '</small></span>' +
+        '<span class="qacts">' +
+        (o.status === 'ready' ? '' : '<button class="btn btn-ghost btn-sm" type="button" data-oready="' + esc(o.id) + '">Ready</button>') +
+        (o.status === 'ready' ? '<button class="btn btn-ghost btn-sm" type="button" data-odone="' + esc(o.id) + '">Collected</button>' : '') +
+        '<button class="btn btn-ghost btn-sm" type="button" data-ocancel="' + esc(o.id) + '">Cancel</button>' +
+        '</span></div>';
+    }).join('') : '<p class="hint">No orders waiting right now. They appear here the moment someone orders.</p>';
+
+    box.innerHTML = '<h3><svg class="ic"><use href="#i-clock"/></svg> Orders and wait time</h3>' +
+      '<p class="hint">People can join this queue from your public listing. The wait they see is the number of orders ahead times the minutes you set for one order — keep both honest and the times stay right.</p>' +
+      '<div class="statrow" style="margin:0">' +
+      '<div class="stat"><b>' + (q.accepting === false ? 'Paused' : 'Taking orders') + '</b><span>Queue</span></div>' +
+      '<div class="stat"><b>' + n + '</b><span>Waiting</span></div>' +
+      '<div class="stat"><b>' + (n ? '~' + (n * mins) + ' min' : '—') + '</b><span>Shown wait</span></div>' +
+      '<div class="stat"><b>' + esc(mins) + ' min</b><span>Per order</span></div>' +
+      '</div>' +
+      '<form class="qform" id="pq-form" novalidate>' +
+      '<div class="grid2">' +
+      '<label>Minutes one order takes<input class="field" id="pq-mins" type="number" min="1" max="240" step="1" value="' + esc(mins) + '"></label>' +
+      '<label class="qtoggle"><input type="checkbox" id="pq-accepting"' + (q.accepting === false ? '' : ' checked') + '> Taking orders now</label>' +
+      '</div>' +
+      '<button class="btn btn-primary btn-sm" type="submit">Save queue settings</button>' +
+      '<p class="ok-msg err" id="pq-err" hidden></p>' +
+      '</form>' +
+      '<h4 style="margin:.4rem 0 0">In the kitchen now</h4>' +
+      '<div class="qlist">' + rows + '</div>';
+
+    var form = box.querySelector('#pq-form');
+    if (form) form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var errBox = box.querySelector('#pq-err');
+      var btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      FB.saveQueue(c, {
+        minutes: Number(box.querySelector('#pq-mins').value),
+        accepting: box.querySelector('#pq-accepting').checked
+      }).then(function () {
+        toast('Queue settings saved.');
+        btn.disabled = false;
+      }).catch(function (err) {
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+        btn.disabled = false;
+      });
+    });
+
+    if (!box.dataset.wired) {
+      box.dataset.wired = '1';
+      box.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-oready], [data-odone], [data-ocancel]');
+        if (!b) return;
+        var id = b.getAttribute('data-oready') || b.getAttribute('data-odone') || b.getAttribute('data-ocancel');
+        var order = partnerOrders.filter(function (o) { return o.id === id; })[0];
+        if (!order) return;
+        var status = b.hasAttribute('data-oready') ? 'ready' : b.hasAttribute('data-odone') ? 'done' : 'cancelled';
+        b.disabled = true;
+        FB.setOrderStatus(c, order, status).then(function () {
+          paintProviderQueue(c);
+        }).catch(function (err) { b.disabled = false; toast(err.message); });
+      });
+    }
+  }
+
+  function startPartnerOrders() {
+    if (ordersStop || !me) return;
+    ordersStop = FB.onPartnerOrders(function (rows, err) {
+      partnerOrders = rows || [];
+      if (err) return;
+      var c = provClinicId ? all.filter(function (x) { return x.id === provClinicId; })[0] : null;
+      if (c && catOf(c).id === 'food' && $('prov-queue') && !modalOpen) paintProviderQueue(c);
+    });
+  }
+
+  /* the counters, live: one small collection, so a ticket the partner moves
+     on shows up on every phone looking at that listing */
+  FB.onQueues(function (rows, err) {
+    queues = {};
+    (rows || []).forEach(function (q) { if (q && q.id) queues[q.id] = q; });
+    if (err) { if (window.console) console.warn('Queues:', err.message); return; }
+
+    var focused = document.activeElement;
+    var typing = focused && focused.closest && (focused.closest('#q-form') || focused.closest('#prov-queue'));
+    if (typing) return;
+
+    if (modalOpen && queuePlaceId) {
+      var open = all.filter(function (c) { return c.id === queuePlaceId; })[0];
+      if (open && catOf(open).id === 'food') paintQueue(open);
+      return;
+    }
+    var r = currentRoute();
+    if (r === 'find' || r === 'cat') { renderFind(); return; }
+    if (r === 'partner' || r === 'provider') {
+      var c = provClinicId ? all.filter(function (x) { return x.id === provClinicId; })[0] : null;
+      if (c && catOf(c).id === 'food' && $('prov-queue')) paintProviderQueue(c);
+    }
+  });
+
   /* A configured database that never answers (wrong config, Firestore not
      created yet, rules not published) leaves the site with nothing to show.
      Say so instead of presenting an empty directory as if it were correct. */
@@ -932,14 +1208,15 @@
       if (!all.length) all = fallbackRows();
       setStamp();
       renderCurrent();
-      setFtrMode('Database not connected yet — sample listings shown.');
-    }, 9000);
+      setFtrMode('The live database has not answered yet — showing sample listings. Reconnecting…');
+    }, 20000);
   }
   watchFirstLoad();
 
   FB.onAuth(function (u) {
     me = u;
     savedIds = (u && u.saved) || [];
+    if (!u && ordersStop) { ordersStop(); ordersStop = null; partnerOrders = []; }
     syncAccountBtn();
     startReminderClock();
     var r = currentRoute();
@@ -1152,6 +1429,7 @@
       '<span>' + esc(c.area) + '</span>' +
       (dist != null ? '<span class="dist">' + esc(fmtDist(dist)) + ' away · ' + esc(fmtTravel(dist)) + '</span>' : '') +
       (c.hours ? '<span>' + esc(c.hours) + '</span>' : '') +
+      queueLine(c) +
       '</div>' +
       (c.pricing ? '<div class="meta"><span class="cost"><svg class="ic"><use href="#i-scale"/></svg>' + esc(c.pricing) + '</span></div>' : '') +
       (tags ? '<div class="meta"><span>' + esc(tags) + '</span></div>' : '') +
@@ -1992,6 +2270,8 @@
       lastStat +
       '</div>' +
 
+      (k.id === 'food' ? '<section class="prov-card" id="prov-queue" style="margin-top:1rem"></section>' : '') +
+
       (c.lastStatusAt && (s.key === 'stale' || s.key === 'unknown' || s.key === 'hidden')
         ? '<div class="panel" style="border-color:var(--warn)"><h3><svg class="ic"><use href="#i-warn"/></svg> Your status is out of date</h3>' +
         '<p class="muted small">Your last update was ' + esc(workingDaysAgo(c)) + '. A Health listing drops in search after <strong>3 working days</strong> without an update and hides itself after <strong>7 working days</strong>. Only the days you tick as working days are counted — a day you are closed is never a missed day. Save today\'s status below and it is fixed immediately.</p></div>'
@@ -2058,6 +2338,7 @@
     provClinicId = c.id;
     wireProviderForm(body, c, false);
     wireReminderCard(body);
+    if (k.id === 'food') { startPartnerOrders(); paintProviderQueue(c); }
     maybeRemind(c);
 
     FB.history(c.id).then(function (rows) {

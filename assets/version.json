@@ -1,5 +1,5 @@
 {
-  "app": "2026-12-02.1",
+  "app": "2026-12-05.1",
   "icon": "buckle-f-2",
-  "note": "reminders arrive at the partner's own opening time, at noon if the status is still missing, and at their closing time"
+  "note": "food queue with order-ahead wait times, and the database now retries on its own"
 }

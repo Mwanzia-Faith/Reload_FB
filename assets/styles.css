@@ -1167,3 +1167,25 @@ code.sel{background:var(--soft);padding:.35rem .6rem;border-radius:8px;user-sele
 /* ---------- the pin a partner is currently on ---------- */
 .pinnote{font-size:.9rem;color:var(--muted);background:var(--soft);border:1px solid var(--line);border-radius:var(--r);padding:.55rem .75rem;margin:.4rem 0 .2rem}
 .pinnote strong{color:var(--ink)}
+
+/* ---------- the food queue: order ahead, and the ticket you hold ---------- */
+.qwait{display:inline-flex;align-items:center;gap:.3rem;background:var(--soft);color:var(--pink);border-radius:999px;padding:.14rem .55rem;font-weight:700}
+.qwait.off{background:var(--warn-soft);color:var(--warn)}
+.qbox{margin:.4rem 0 1rem;padding:1rem 1.05rem;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface-2)}
+.qbox h3{font-size:1rem;margin:0 0 .35rem;display:flex;align-items:center;gap:.4rem}
+.qbox .qform{margin-top:.7rem}
+.qform{display:flex;flex-direction:column;gap:.6rem}
+.qform label{display:flex;flex-direction:column;gap:.3rem;font-size:.82rem;font-weight:700;color:var(--muted)}
+.qform .qtoggle{flex-direction:row;align-items:center;gap:.5rem;border:1px solid var(--line);border-radius:var(--r);padding:.7rem .8rem;background:var(--surface);color:var(--fg);font-size:.86rem}
+.qform .qtoggle input{width:18px;height:18px;accent-color:var(--pink)}
+.qticket,.prov-order{display:flex;align-items:center;gap:.75rem;padding:.7rem .8rem;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);flex-wrap:wrap}
+.qticket{margin-top:.7rem}
+.qticket.ready{border-color:var(--ok);background:var(--ok-soft)}
+.qticket.done{border-color:var(--line-2);opacity:.85}
+.prov-order{margin-bottom:.5rem}
+.qno{font-family:var(--display);font-weight:800;font-size:1.15rem;letter-spacing:-.02em;background:var(--soft);color:var(--pink);border-radius:10px;padding:.15rem .5rem;flex:none}
+.qtxt{display:flex;flex-direction:column;gap:.15rem;min-width:0;flex:1}
+.qtxt strong{font-size:.92rem}
+.qtxt small{color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
+.qacts{display:flex;gap:.4rem;flex-wrap:wrap}
+.qlist{margin-top:.4rem}

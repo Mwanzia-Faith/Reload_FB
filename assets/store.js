@@ -32,6 +32,13 @@
   var authCbs = [];
   var clinicCbs = [];
   var reqCbs = [];
+  var queueCbs = [];
+  var orderCbs = [];
+  /* the live database can drop for a moment — a phone changing network, a
+     tab waking up, a busy minute at Google. One failure used to leave the
+     site on sample listings until someone reloaded it by hand. These count
+     the attempts so it can try again on its own, backing off as it goes. */
+  var fbTry = 0, fbRetry = null;
 
   function seedState() {
     var clinics = (window.FB_DATA.clinics || []).map(function (c) {
@@ -68,7 +75,37 @@
     if (!state.users) state.users = [];
     if (!state.requests) state.requests = [];
     if (!state.updates) state.updates = [];
+    if (!state.queues) state.queues = {};
+    if (!state.orders) state.orders = [];
     return state;
+  }
+
+  /* demo-mode queue: the same shape the live database uses, so the pages
+     do not care which backend is answering */
+  function demoQueues() {
+    var s = loadState(), out = [];
+    Object.keys(s.queues || {}).forEach(function (id) {
+      var q = clone(s.queues[id]);
+      q.id = id;
+      out.push(q);
+    });
+    return out;
+  }
+  function demoQueue(listing) {
+    var s = loadState();
+    if (!s.queues[listing.id]) {
+      s.queues[listing.id] = {
+        next: 1, done: 0, readyUpTo: 0, minutes: 10, accepting: true,
+        ownerUid: listing.ownerUid || '', listingName: listing.name || '',
+        updatedAt: new Date().toISOString()
+      };
+    }
+    return s.queues[listing.id];
+  }
+  function demoOrders(uid) {
+    return (loadState().orders || []).filter(function (o) {
+      return uid && o.ownerUid === uid;
+    }).sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
   }
 
   function persist() {
@@ -82,6 +119,11 @@
     clinicCbs.forEach(function (cb) { try { cb(rows, null); } catch (e) { console.error(e); } });
     var reqs = loadState().requests.slice();
     reqCbs.forEach(function (cb) { try { cb(reqs, null); } catch (e) { console.error(e); } });
+    var qs = demoQueues();
+    queueCbs.forEach(function (cb) { try { cb(qs, null); } catch (e) { console.error(e); } });
+    var me = currentUser();
+    var os = demoOrders(me ? me.uid : null);
+    orderCbs.forEach(function (cb) { try { cb(os, null); } catch (e) { console.error(e); } });
     authCbs.forEach(function (cb) { try { cb(currentUser()); } catch (e) { console.error(e); } });
   }
 
@@ -194,6 +236,7 @@
 
   function notifyClinics(rows, err) {
     clinicCbs.forEach(function (cb) { try { cb(rows, err); } catch (e) { console.error(e); } });
+    if (err) scheduleReconnect();
   }
 
   /* Three queries, merged by id:
@@ -202,6 +245,20 @@
        hidden  unpublished listings — team only
      Firestore only allows a query its rules can prove, so each listener
      carries the filter its rule depends on. */
+  /* Try the database again after a failure. 2.5s, then 5, 10, 20, 30 — up to
+     twenty attempts, so a passing drop heals itself without a reload while a
+     real outage does not hammer Google from every open tab forever. */
+  function scheduleReconnect() {
+    if (MODE !== 'firebase' || fbRetry) return;
+    if (fbTry >= 20) return;
+    fbTry++;
+    var wait = Math.min(30000, 2500 * Math.pow(2, fbTry - 1));
+    fbRetry = setTimeout(function () {
+      fbRetry = null;
+      connectClinics();
+    }, wait);
+  }
+
   function connectClinics() {
     if (MODE !== 'firebase') return;
     fbUnsubs.forEach(function (f) { try { f(); } catch (e) {} });
@@ -220,6 +277,7 @@
             });
           });
           rows.sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || '')); });
+          fbTry = 0;
           notifyClinics(rows, null);
         }, function (err) {
           notifyClinics(null, friendly(err));
@@ -278,6 +336,7 @@
     }).catch(function (err) {
       console.error('Firebase failed to start:', err);
       notifyClinics(null, new Error('Could not reach the database. Showing sample data.'));
+      scheduleReconnect();
     });
   }
 
@@ -658,6 +717,193 @@
         return S.dbLib.updateDoc(S.dbLib.doc(S.db, 'requests', id), {
           state: state_, reviewNote: note || '', reviewedAt: new Date().toISOString()
         });
+      }).catch(function (err) { throw friendly(err); });
+    },
+
+    /* ---- the food queue ------------------------------------------------
+       A bakery, pizza place or restaurant hands out ticket numbers. The
+       counters live in queues/{listingId} and hold no personal data, so
+       anyone may read them — that is how a customer sees how many orders
+       are ahead. The orders themselves carry a name and what was asked
+       for, so only the business that owns the listing (and the Front Belt
+       team) can read them. */
+    onQueues: function (cb) {
+      if (MODE === 'demo') {
+        var send = function (rows, err) { cb(rows, err); };
+        queueCbs.push(send);
+        cb(demoQueues(), null);
+        return function () { queueCbs = queueCbs.filter(function (f) { return f !== send; }); };
+      }
+      var stopQ = null;
+      loadSdk().then(function (S) {
+        stopQ = S.dbLib.onSnapshot(S.dbLib.collection(S.db, 'queues'), function (snap) {
+          cb(snap.docs.map(function (d) { var o = d.data(); o.id = d.id; return o; }), null);
+        }, function (err) { cb([], friendly(err)); });
+      }).catch(function (err) { cb([], friendly(err)); });
+      return function () { if (stopQ) stopQ(); };
+    },
+
+    /* join the queue: one transaction takes the next ticket number, writes
+       the order, and moves the counter on, so two taps at once cannot end up
+       with the same number */
+    placeOrder: function (listing, order) {
+      var name = String((order && order.name) || '').trim();
+      var item = String((order && order.item) || '').trim();
+      if (!name) return Promise.reject(new Error('Put a name the counter can call when your order is ready.'));
+      if (!item) return Promise.reject(new Error('Say what you are ordering, so the kitchen knows what to make.'));
+      if (name.length > 60 || item.length > 200) return Promise.reject(new Error('Keep the name and the order short — under 60 and 200 characters.'));
+      var entry = {
+        listingId: listing.id,
+        listingName: listing.name || '',
+        ownerUid: listing.ownerUid || '',
+        customerUid: (currentUser() || {}).uid || null,
+        name: name,
+        item: item,
+        status: 'waiting',
+        createdAt: new Date().toISOString()
+      };
+      if (MODE === 'demo') {
+        var s = loadState();
+        var dq = demoQueue(listing);
+        if (dq.accepting === false) return Promise.reject(new Error('This place has paused orders for now. Call them instead.'));
+        entry.no = Number(dq.next) || 1;
+        entry.id = rid('o_');
+        dq.next = entry.no + 1;
+        dq.updatedAt = new Date().toISOString();
+        s.orders.unshift(entry);
+        persist();
+        return Promise.resolve({ id: entry.id, no: entry.no, minutes: Number(dq.minutes) || 10 });
+      }
+      return loadSdk().then(function (S) {
+        var qRef = S.dbLib.doc(S.db, 'queues', listing.id);
+        return S.dbLib.runTransaction(S.db, function (tx) {
+          return tx.get(qRef).then(function (snap) {
+            var q = snap.exists() ? snap.data() : null;
+            if (q && q.accepting === false) throw new Error('This place has paused orders for now. Call them instead.');
+            var no = q ? (Number(q.next) || 1) : 1;
+            var minutes = q && Number(q.minutes) ? Number(q.minutes) : 10;
+            var orderRef = S.dbLib.doc(S.dbLib.collection(S.db, 'orders'));
+            entry.no = no;
+            tx.set(orderRef, entry);
+            if (q) tx.update(qRef, { next: no + 1, updatedAt: new Date().toISOString() });
+            else tx.set(qRef, {
+              next: no + 1, done: 0, readyUpTo: 0, minutes: minutes, accepting: true,
+              ownerUid: entry.ownerUid, listingName: entry.listingName, updatedAt: new Date().toISOString()
+            });
+            return { id: orderRef.id, no: no, minutes: minutes };
+          });
+        });
+      }).catch(function (err) { throw friendly(err); });
+    },
+
+    cancelOrder: function (order, listingId) {
+      if (!order || !order.id) return Promise.resolve();
+      var lid = listingId || order.listingId || '';
+      var now = new Date().toISOString();
+      /* A cancelled ticket must not keep pushing everyone else back. If it was
+         the next one to be served, the counter steps over it; a cancellation
+         further down the line leaves no gap anybody can see. */
+      if (MODE === 'demo') {
+        var s = loadState();
+        var o = (s.orders || []).filter(function (x) { return x.id === order.id; })[0];
+        if (o) { o.status = 'cancelled'; o.updatedAt = now; }
+        var dq = s.queues[lid];
+        if (dq && Number(order.no) === (Number(dq.done) || 0) + 1) dq.done = Number(order.no);
+        persist();
+        return Promise.resolve();
+      }
+      return loadSdk().then(function (S) {
+        var oRef = S.dbLib.doc(S.db, 'orders', order.id);
+        var qRef = S.dbLib.doc(S.db, 'queues', lid);
+        return S.dbLib.runTransaction(S.db, function (tx) {
+          return tx.get(qRef).then(function (snap) {
+            tx.update(oRef, { status: 'cancelled', updatedAt: now });
+            if (snap.exists()) {
+              var q = snap.data() || {};
+              var n = Number(order.no) || 0;
+              if (n && n === (Number(q.done) || 0) + 1) tx.update(qRef, { done: n, updatedAt: now });
+            }
+            return null;
+          });
+        });
+      }).catch(function (err) { throw friendly(err); });
+    },
+
+    /* every order this partner owns, newest first. One query on ownerUid only,
+       so no composite index is needed; the console filters by listing. */
+    onPartnerOrders: function (cb) {
+      var u = currentUser();
+      if (MODE === 'demo') {
+        var send = function (rows, err) { cb(rows, err); };
+        orderCbs.push(send);
+        cb(demoOrders(u ? u.uid : null), null);
+        return function () { orderCbs = orderCbs.filter(function (f) { return f !== send; }); };
+      }
+      if (!u) { cb([], null); return function () {}; }
+      var stopO = null;
+      loadSdk().then(function (S) {
+        stopO = S.dbLib.onSnapshot(
+          S.dbLib.query(S.dbLib.collection(S.db, 'orders'), S.dbLib.where('ownerUid', '==', u.uid)),
+          function (snap) {
+            cb(snap.docs.map(function (d) { var o = d.data(); o.id = d.id; return o; }), null);
+          }, function (err) { cb([], friendly(err)); });
+      }).catch(function (err) { cb([], friendly(err)); });
+      return function () { if (stopO) stopO(); };
+    },
+
+    /* the partner's two dials: how long one order takes, and whether the
+       queue is open. Kept beside the counter, not on the public listing. */
+    saveQueue: function (listing, opts) {
+      var minutes = Number(opts && opts.minutes);
+      if (!isFinite(minutes) || minutes < 1 || minutes > 240) {
+        return Promise.reject(new Error('Set how many minutes one order takes — a number from 1 to 240.'));
+      }
+      var patch = {
+        minutes: Math.round(minutes),
+        accepting: !!(opts && opts.accepting),
+        ownerUid: listing.ownerUid || '',
+        listingName: listing.name || '',
+        updatedAt: new Date().toISOString()
+      };
+      if (MODE === 'demo') {
+        var dq = demoQueue(listing);
+        Object.assign(dq, patch);
+        persist();
+        return Promise.resolve();
+      }
+      return loadSdk().then(function (S) {
+        return S.dbLib.setDoc(S.dbLib.doc(S.db, 'queues', listing.id), patch, { merge: true });
+      }).catch(function (err) { throw friendly(err); });
+    },
+
+    /* move a ticket on: ready (call it out), done (collected), cancelled.
+       The order and the counter move together in one batch, so the number
+       a customer sees is never a step ahead of the order behind it. */
+    setOrderStatus: function (listing, order, status) {
+      if (!order || !order.id) return Promise.resolve();
+      var now = new Date().toISOString();
+      if (MODE === 'demo') {
+        var s = loadState();
+        var o = (s.orders || []).filter(function (x) { return x.id === order.id; })[0];
+        if (o) { o.status = status; o.updatedAt = now; }
+        var dq = demoQueue(listing);
+        if (status === 'ready') dq.readyUpTo = Math.max(Number(dq.readyUpTo) || 0, Number(order.no) || 0);
+        if (status === 'done') dq.done = Math.max(Number(dq.done) || 0, Number(order.no) || 0);
+        dq.updatedAt = now;
+        persist();
+        return Promise.resolve();
+      }
+      return loadSdk().then(function (S) {
+        var b = S.dbLib.writeBatch(S.db);
+        var patch = { status: status, updatedAt: now };
+        if (status === 'ready') patch.readyAt = now;
+        if (status === 'done') patch.servedAt = now;
+        b.update(S.dbLib.doc(S.db, 'orders', order.id), patch);
+        var qp = { updatedAt: now };
+        if (status === 'ready') qp.readyUpTo = Math.max(0, Number(order.no) || 0);
+        if (status === 'done') qp.done = Math.max(0, Number(order.no) || 0);
+        b.update(S.dbLib.doc(S.db, 'queues', listing.id), qp);
+        return b.commit();
       }).catch(function (err) { throw friendly(err); });
     },
 
