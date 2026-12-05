@@ -872,7 +872,13 @@
         return Promise.resolve();
       }
       return loadSdk().then(function (S) {
-        return S.dbLib.setDoc(S.dbLib.doc(S.db, 'queues', listing.id), patch, { merge: true });
+        var ref = S.dbLib.doc(S.db, 'queues', listing.id);
+        /* a queue that has never had an order still needs its three counters,
+           so the first customer's update has something to step over */
+        return S.dbLib.getDoc(ref).then(function (snap) {
+          if (snap.exists()) return S.dbLib.setDoc(ref, patch, { merge: true });
+          return S.dbLib.setDoc(ref, Object.assign({ next: 1, done: 0, readyUpTo: 0 }, patch));
+        });
       }).catch(function (err) { throw friendly(err); });
     },
 
