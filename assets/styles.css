@@ -1189,3 +1189,17 @@ code.sel{background:var(--soft);padding:.35rem .6rem;border-radius:8px;user-sele
 .qtxt small{color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
 .qacts{display:flex;gap:.4rem;flex-wrap:wrap}
 .qlist{margin-top:.4rem}
+
+/* ---------- the beauty board: times, and the ones still free ---------- */
+.bday{margin:.6rem 0 0}
+.bday-h{display:block;font-size:.76rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-bottom:.35rem}
+.bslots{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:.45rem}
+.bslot{display:flex;flex-direction:column;gap:.1rem;align-items:flex-start;padding:.5rem .6rem;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--fg);cursor:pointer;font:inherit;text-align:left}
+.bslot strong{font-size:.88rem}
+.bslot small{font-size:.72rem;color:var(--muted)}
+.bslot:hover:not(:disabled){border-color:var(--pink);background:var(--soft)}
+.bslot.full{opacity:.55;cursor:not-allowed;background:var(--surface-2);text-decoration:line-through}
+.bslot.full small{text-decoration:none}
+.bprov .prov-slot{display:flex;align-items:center;gap:.6rem;padding:.5rem .7rem;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);margin-bottom:.4rem;flex-wrap:wrap}
+.ps-time{font-weight:800;min-width:72px}
+.ps-count{color:var(--muted);font-size:.82rem;flex:1}

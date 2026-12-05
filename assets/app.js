@@ -117,6 +117,15 @@
   var ordersStop = null;
   var queuePlaceId = null;
 
+  /* the beauty board: appointment slots by listing, the partner's bookings,
+     the time a customer picked, and the day the console is showing */
+  var slots = {};
+  var partnerBookings = [];
+  var bookingsStop = null;
+  var bookPlaceId = null;
+  var bookingPick = null;
+  var provBookDay = null;
+
   /* ---------------- small helpers ---------------- */
   function esc(s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (m) {
@@ -630,6 +639,8 @@
     document.body.style.overflow = '';
     if (pdMap) { try { pdMap.remove(); } catch (x) {} pdMap = null; }
     queuePlaceId = null;
+    bookPlaceId = null;
+    bookingPick = null;
   }
   function confirmDialog(o) {
     return new Promise(function (resolve) {
@@ -707,7 +718,7 @@
       (c.trust && c.trust !== 'Listed' ? '<span class="badge b-' + esc(c.trust) + '">' + esc(c.trust) + '</span>' : '') +
       '</span></div>' +
       cmpStrip +
-      (k.id === 'food' ? queueBlockHTML(c) : '') +
+      (k.id === 'food' ? queueBlockHTML(c) : k.id === 'beauty' ? bookingBlockHTML(c) : '') +
       '<dl class="pd-kv">' + rows + '</dl>' +
       (pinned ? '<div id="pd-map" aria-label="Map preview of ' + esc(c.name) + '"></div>' : '') +
       (pinned ? '<div class="modes" id="pd-modes">' +
@@ -729,7 +740,10 @@
 
     openModal(k.label + ' · ' + (c.type || 'listing'), html, 'place');
     queuePlaceId = k.id === 'food' ? c.id : null;
+    bookPlaceId = k.id === 'beauty' ? c.id : null;
+    bookingPick = null;
     if (k.id === 'food') paintQueue(c);
+    if (k.id === 'beauty') paintBooking(c);
 
     var modes = $('pd-modes');
     if (modes) modes.addEventListener('click', function (e) {
@@ -978,12 +992,22 @@
   }
 
   function waitText(c, base) {
-    if (catOf(c).id !== 'food') return base;
-    var q = queueOf(c.id);
-    if (!q) return 'order ahead';
-    if (q.accepting === false) return 'paused';
-    var n = queueWaiting(q);
-    return n ? '~' + (n * queueMinutes(q)) + ' min queue' : 'no queue';
+    var k = catOf(c);
+    if (k.id === 'food') {
+      var q = queueOf(c.id);
+      if (!q) return 'order ahead';
+      if (q.accepting === false) return 'paused';
+      var n = queueWaiting(q);
+      return n ? '~' + (n * queueMinutes(q)) + ' min queue' : 'no queue';
+    }
+    if (k.id === 'beauty') {
+      var rem = remainingOf(boardOf(c.id));
+      if (!rem.length) return 'by appointment';
+      if (!rem.some(function (s) { return s.accepting !== false; })) return 'bookings paused';
+      var nf = nextFree(c);
+      return nf ? (nf.waitMin === 0 ? 'free now' : 'next ' + slotLabel(nf.slot.time)) : 'fully booked';
+    }
+    return base;
   }
 
   function queueBlockHTML(c) {
@@ -1173,6 +1197,421 @@
     });
   }
 
+  /* ================================================================
+     THE BEAUTY BOARD
+
+     A salon, kinyozi or spa sells time, not tickets. The partner cuts a day
+     into slots — how many minutes each, how many people at once — and keeps
+     a count of the bookings taken. The board is public and holds only counts,
+     so anyone can see which times are still free, how long until the next
+     one, and book it from the listing. Names stay in `bookings`, which only
+     the business and the Front Belt team can read.
+     ================================================================ */
+  function pad2(n) { return ('0' + n).slice(-2); }
+  function isoDay(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function hmMin(t) {
+    var p = String(t || '').split(':');
+    var h = Number(p[0]), m = Number(p[1]);
+    return (isFinite(h) && isFinite(m)) ? h * 60 + m : 0;
+  }
+  /* a time the way a customer reads it: 9:30 am, not 09:30 */
+  function slotLabel(t) {
+    var p = String(t || '').split(':');
+    var h = Number(p[0]), m = Number(p[1]) || 0;
+    if (!isFinite(h)) return String(t || '');
+    return (h % 12 || 12) + ':' + pad2(m) + ' ' + (h < 12 ? 'am' : 'pm');
+  }
+  function dayLabel(day) {
+    var d = new Date(String(day) + 'T00:00:00');
+    if (isNaN(d)) return '';
+    if (String(day) === isoDay(new Date())) return 'today';
+    if (String(day) === isoDay(new Date(Date.now() + 86400000))) return 'tomorrow';
+    return dayName(day);
+  }
+  function dayName(day) {
+    var d = new Date(String(day) + 'T00:00:00');
+    if (isNaN(d)) return String(day || '');
+    var wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    var mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return wd[d.getDay()] + ' ' + d.getDate() + ' ' + mo[d.getMonth()];
+  }
+
+  function boardOf(id) {
+    var out = [];
+    Object.keys(slots).forEach(function (k) {
+      var s = slots[k];
+      if (s && s.listingId === id) out.push(s);
+    });
+    return out.sort(function (a, b) {
+      return (String(a.day) + String(a.time)).localeCompare(String(b.day) + String(b.time));
+    });
+  }
+  function slotFree(s) { return Math.max(0, (Number(s.capacity) || 0) - (Number(s.taken) || 0)); }
+
+  /* the times still ahead: today's that have not run out, and any later day */
+  function remainingOf(list) {
+    var now = new Date(), today = isoDay(now);
+    var nowMin = now.getHours() * 60 + now.getMinutes();
+    return list.filter(function (s) {
+      if (String(s.day) < today) return false;
+      if (String(s.day) === today && hmMin(s.time) + (Number(s.minutes) || 30) <= nowMin) return false;
+      return true;
+    });
+  }
+
+  /* the next time with a free place, and how long until it — a slot already
+     running is "free now" rather than a visit to the past */
+  function nextFree(c) {
+    var rem = remainingOf(boardOf(c.id));
+    var today = isoDay(new Date());
+    var nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+    for (var i = 0; i < rem.length; i++) {
+      var s = rem[i];
+      if (s.accepting === false) continue;
+      if (slotFree(s) <= 0) continue;
+      return {
+        slot: s,
+        waitMin: String(s.day) === today ? Math.max(0, hmMin(s.time) - nowMin) : null
+      };
+    }
+    return null;
+  }
+
+  function slotLine(c) {
+    if (catOf(c).id !== 'beauty') return '';
+    var rem = remainingOf(boardOf(c.id));
+    if (!rem.length) return '';
+    if (!rem.some(function (s) { return s.accepting !== false; })) {
+      return '<span class="qwait off">Bookings paused</span>';
+    }
+    var nf = nextFree(c);
+    if (!nf) return '<span class="qwait off">Fully booked</span>';
+    var when = dayLabel(nf.slot.day);
+    return '<span class="qwait">Next free ' +
+      (when === 'today' ? '' : esc(when) + ' ') +
+      esc(slotLabel(nf.slot.time)) +
+      (nf.waitMin == null ? '' : nf.waitMin === 0 ? ' · free now' : ' · ~' + nf.waitMin + ' min') +
+      '</span>';
+  }
+
+  /* the booking this phone holds for a listing */
+  function myBooking(id) {
+    try { var raw = localStorage.getItem('frontbelt.booking.' + id); return raw ? JSON.parse(raw) : null; }
+    catch (e) { return null; }
+  }
+  function keepMyBooking(id, b) {
+    try {
+      if (b) localStorage.setItem('frontbelt.booking.' + id, JSON.stringify(b));
+      else localStorage.removeItem('frontbelt.booking.' + id);
+    } catch (e) { /* private mode */ }
+  }
+
+  /* the public side of the board, inside the listing sheet */
+  function bookingBlockHTML(c) {
+    var list = boardOf(c.id);
+    var mine = myBooking(c.id);
+    var now = new Date(), today = isoDay(now);
+    var nowMin = now.getHours() * 60 + now.getMinutes();
+    var nf = nextFree(c);
+    var rem = remainingOf(list);
+
+    var head = '<h3><svg class="ic"><use href="#i-clock"/></svg> Book a time</h3>';
+
+    var byDay = {};
+    list.forEach(function (s) {
+      if (String(s.day) < today) return;
+      if (!byDay[s.day]) byDay[s.day] = [];
+      byDay[s.day].push(s);
+    });
+    var days = Object.keys(byDay).sort();
+
+    var callLine = c.phone ? ' Call them on ' + esc(c.phone) + '.' : ' Try again another day.';
+    var summary;
+    if (!list.length || !days.length) {
+      summary = '<p class="hint">This business has not put its times up yet.' + callLine + '</p>';
+    } else if (!rem.length) {
+      summary = '<p class="hint">No times left on the board today. The business puts its next open day up here.' + callLine + '</p>';
+    } else if (!rem.some(function (s) { return s.accepting !== false; })) {
+      summary = '<p class="hint">Bookings are paused right now.' + callLine + '</p>';
+    } else if (!nf) {
+      summary = '<p class="hint">Every time left is taken. Places free up when someone cancels — check again shortly.' + callLine + '</p>';
+    } else {
+      summary = '<p class="hint">Next free time: <strong>' + esc(dayLabel(nf.slot.day)) + ' ' +
+        esc(slotLabel(nf.slot.time)) + '</strong>' +
+        (nf.waitMin == null ? '.' : nf.waitMin === 0 ? ' — you can walk in now.' : ' — about <strong>' + nf.waitMin + ' min</strong> from now.') + '</p>';
+    }
+
+    var body = '';
+    if (mine) {
+      var past = String(mine.day) < today ||
+        (String(mine.day) === today && hmMin(mine.time) + 30 < nowMin);
+      body = '<div class="qticket ' + (past ? 'done' : 'ready') + '">' +
+        '<span class="qno">' + esc(slotLabel(mine.time)) + '</span>' +
+        '<span class="qtxt"><strong>' + esc(past ? 'Your appointment was ' + dayLabel(mine.day) : 'Booked · ' + dayLabel(mine.day)) + '</strong>' +
+        '<small>' + esc(mine.name) + ' · ' + esc(mine.service) + '</small></span>' +
+        '<span class="qacts">' +
+        (past
+          ? '<button class="btn btn-ghost btn-sm" type="button" data-bagain="1">Book another time</button>'
+          : '<button class="btn btn-ghost btn-sm" type="button" data-bcancel="1">Cancel</button>') +
+        '</span></div>';
+    }
+
+    if (!mine && days.length) {
+      body += days.slice(0, 2).map(function (day) {
+        var chips = byDay[day].map(function (s) {
+          var free = slotFree(s);
+          var closed = s.accepting === false;
+          var gone = closed || free <= 0 ||
+            (day === today && hmMin(s.time) + (Number(s.minutes) || 30) <= nowMin);
+          return '<button class="bslot' + (gone ? ' full' : '') + '" type="button" data-bslot="' + esc(s.id) + '"' +
+            (gone ? ' disabled' : '') + ' aria-label="' + esc(slotLabel(s.time)) + (gone ? ', not available' : ', ' + free + ' free') + '">' +
+            '<strong>' + esc(slotLabel(s.time)) + '</strong>' +
+            '<small>' + (closed ? 'closed' : free <= 0 ? 'full' : free + (free === 1 ? ' place' : ' places')) + '</small>' +
+            '</button>';
+        }).join('');
+        return '<div class="bday"><span class="bday-h">' + esc(dayLabel(day)) + '</span>' +
+          '<div class="bslots">' + chips + '</div></div>';
+      }).join('');
+    }
+
+    if (!mine && bookingPick && slots[bookingPick] && slots[bookingPick].accepting !== false && slotFree(slots[bookingPick]) > 0) {
+      var pick = slots[bookingPick];
+      body += '<form class="qform" id="b-form" novalidate>' +
+        '<p class="hint" style="margin:0">Booking <strong>' + esc(dayLabel(pick.day)) + ' ' + esc(slotLabel(pick.time)) + '</strong>.</p>' +
+        '<div class="grid2">' +
+        '<label>Your name<input class="field" id="b-name" maxlength="60" autocomplete="name" placeholder="Name at the counter" required></label>' +
+        '<label>What are you coming in for?<input class="field" id="b-service" maxlength="200" placeholder="e.g. braids, a cut, nails" required></label>' +
+        '</div>' +
+        '<div class="row" style="gap:.5rem;flex-wrap:wrap">' +
+        '<button class="btn btn-primary" type="submit"><svg class="ic"><use href="#i-check"/></svg> Book ' + esc(slotLabel(pick.time)) + '</button>' +
+        '<button class="btn btn-ghost" type="button" data-bpick-clear="1">Pick another time</button>' +
+        '</div>' +
+        '<p class="ok-msg err" id="b-err" hidden></p>' +
+        '</form>';
+    }
+
+    return '<section class="qbox" id="pd-book">' + head + summary + body +
+      '<p class="hint">Times come from the business. Your place is held the moment you book — no payment — and you can cancel here.</p>' +
+      '</section>';
+  }
+
+  function paintBooking(c) {
+    var box = $('pd-book');
+    if (!box) return;
+    box.outerHTML = bookingBlockHTML(c);
+    var fresh = $('pd-book');
+    if (!fresh) return;
+
+    fresh.addEventListener('click', function (e) {
+      var chip = e.target.closest('[data-bslot]');
+      if (chip) {
+        bookingPick = chip.getAttribute('data-bslot');
+        paintBooking(c);
+        var nameBox = $('b-name');
+        if (nameBox) nameBox.focus();
+        return;
+      }
+      if (e.target.closest('[data-bpick-clear]')) {
+        bookingPick = null;
+        paintBooking(c);
+        return;
+      }
+      if (e.target.closest('[data-bagain]')) {
+        keepMyBooking(c.id, null);
+        bookingPick = null;
+        paintBooking(c);
+        return;
+      }
+      var cancel = e.target.closest('[data-bcancel]');
+      if (cancel) {
+        var mine = myBooking(c.id);
+        if (!mine) return;
+        cancel.disabled = true;
+        FB.cancelBooking(mine, slots[mine.slotId]).then(function () {
+          keepMyBooking(c.id, null);
+          bookingPick = null;
+          toast('Booking cancelled.');
+          paintBooking(c);
+        }).catch(function (err) { cancel.disabled = false; toast(err.message); });
+      }
+    });
+
+    var form = fresh.querySelector('#b-form');
+    if (form) form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var slot = slots[bookingPick];
+      if (!slot) return;
+      var name = (fresh.querySelector('#b-name').value || '').trim();
+      var service = (fresh.querySelector('#b-service').value || '').trim();
+      var errBox = fresh.querySelector('#b-err');
+      var btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spin"></span> Booking…';
+      FB.bookSlot(c, slot, { name: name, service: service }).then(function (r) {
+        keepMyBooking(c.id, {
+          id: r.id, slotId: slot.id, listingId: c.id,
+          day: r.day, time: r.time, name: name, service: service,
+          at: new Date().toISOString()
+        });
+        bookingPick = null;
+        toast('Booked for ' + slotLabel(r.time) + ', ' + dayLabel(r.day) + '.');
+        paintBooking(c);
+      }).catch(function (err) {
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+        btn.disabled = false;
+        btn.innerHTML = 'Book ' + slotLabel(slot.time);
+      });
+    });
+  }
+
+  /* the partner's side: the day's times, a count they can correct for the
+     bookings taken by phone or at the counter, and who is coming in */
+  function paintProviderSlots(c) {
+    var box = $('prov-book');
+    if (!box) return;
+    var list = boardOf(c.id);
+    var today = isoDay(new Date());
+    var days = [];
+    list.forEach(function (s) { if (days.indexOf(s.day) === -1) days.push(s.day); });
+    days.sort();
+    var day = provBookDay || (days.indexOf(today) > -1 ? today : (days[days.length - 1] || today));
+    provBookDay = day;
+    var onDay = list.filter(function (s) { return s.day === day; });
+    var first = onDay[0], last = onDay[onDay.length - 1];
+    var open = first ? first.time : '09:00';
+    var minsDefault = first ? (Number(first.minutes) || 30) : 30;
+    var chairsDefault = first ? (Number(first.capacity) || 1) : 1;
+    var acceptingDefault = first ? first.accepting !== false : true;
+    var closeMin = '18:00';
+    if (last) {
+      var end = hmMin(last.time) + (Number(last.minutes) || minsDefault);
+      closeMin = pad2(Math.floor(end / 60)) + ':' + pad2(end % 60);
+    }
+
+    var bookings = partnerBookings.filter(function (b) {
+      return b.listingId === c.id && b.day === day && b.status !== 'cancelled';
+    }).sort(function (a, b) { return String(a.time).localeCompare(String(b.time)); });
+
+    var slotRows = onDay.length ? onDay.map(function (s) {
+      var taken = Number(s.taken) || 0, cap = Number(s.capacity) || 0;
+      return '<div class="prov-slot">' +
+        '<span class="ps-time">' + esc(slotLabel(s.time)) + '</span>' +
+        '<span class="ps-count">' + taken + ' / ' + cap + ' booked · ' +
+        (slotFree(s) ? slotFree(s) + ' free' : 'full') + '</span>' +
+        '<span class="qacts">' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-btaken="-1" data-bid="' + esc(s.id) + '"' +
+        (taken <= 0 ? ' disabled' : '') + ' aria-label="One fewer booking at ' + esc(slotLabel(s.time)) + '">−</button>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-btaken="1" data-bid="' + esc(s.id) + '"' +
+        (taken >= cap ? ' disabled' : '') + ' aria-label="One more booking at ' + esc(slotLabel(s.time)) + '">+</button>' +
+        '</span></div>';
+    }).join('') : '<p class="hint">No times on the board for this day yet. Set the window above and save.</p>';
+
+    var bookingRows = bookings.length ? bookings.map(function (b) {
+      return '<div class="prov-order">' +
+        '<span class="qno">' + esc(slotLabel(b.time)) + '</span>' +
+        '<span class="qtxt"><strong>' + esc(b.name) + '</strong>' +
+        '<small>' + esc(b.service) + ' · booked ' + esc(ago(b.createdAt)) + '</small></span>' +
+        '<span class="qacts">' +
+        (b.status === 'served'
+          ? '<span class="qwait">Served</span>'
+          : '<button class="btn btn-ghost btn-sm" type="button" data-bserved="' + esc(b.id) + '">Served</button>' +
+            '<button class="btn btn-ghost btn-sm" type="button" data-bcancel="' + esc(b.id) + '">Cancel</button>') +
+        '</span></div>';
+    }).join('') : '<p class="hint">No bookings through Front Belt for this day yet. Anything booked on the site appears here with the name to call.</p>';
+
+    box.innerHTML = '<h3><svg class="ic"><use href="#i-clock"/></svg> Bookings and wait time</h3>' +
+      '<p class="hint">Put up the times you can take appointments, then keep the bookings honest — including the ones taken by phone or at the counter. People see exactly which times are still free, how long until the next one, and book it from your listing.</p>' +
+      '<form class="qform" id="pb-form" novalidate>' +
+      '<div class="grid2">' +
+      '<label>Day<input class="field" id="pb-day" type="date" value="' + esc(day) + '"></label>' +
+      '<label>Minutes one appointment takes<input class="field" id="pb-mins" type="number" min="5" max="240" step="5" value="' + esc(minsDefault) + '"></label>' +
+      '<label>Opens<input class="field" id="pb-open" type="time" value="' + esc(open) + '"></label>' +
+      '<label>Closes<input class="field" id="pb-close" type="time" value="' + esc(closeMin) + '"></label>' +
+      '<label>People at once<input class="field" id="pb-chairs" type="number" min="1" max="20" step="1" value="' + esc(chairsDefault) + '"></label>' +
+      '<label class="qtoggle"><input type="checkbox" id="pb-accepting"' + (acceptingDefault ? ' checked' : '') + '> Taking bookings</label>' +
+      '</div>' +
+      '<button class="btn btn-primary btn-sm" type="submit">Save these times</button>' +
+      '<p class="ok-msg err" id="pb-err" hidden></p>' +
+      '</form>' +
+      '<h4 style="margin:.7rem 0 0">' + esc(dayName(day)) + ' — times and bookings</h4>' +
+      '<div class="qlist bprov">' + slotRows + '</div>' +
+      '<h4 style="margin:.7rem 0 0">Booked with you</h4>' +
+      '<div class="qlist">' + bookingRows + '</div>';
+
+    var form = box.querySelector('#pb-form');
+    if (form) form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var errBox = box.querySelector('#pb-err');
+      var btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      FB.saveDaySlots(c, {
+        day: box.querySelector('#pb-day').value,
+        open: box.querySelector('#pb-open').value,
+        close: box.querySelector('#pb-close').value,
+        minutes: Number(box.querySelector('#pb-mins').value),
+        chairs: Number(box.querySelector('#pb-chairs').value),
+        accepting: box.querySelector('#pb-accepting').checked
+      }).then(function (n) {
+        provBookDay = box.querySelector('#pb-day').value;
+        toast(n + ' times on the board for ' + dayLabel(provBookDay) + '.');
+        paintProviderSlots(c);
+      }).catch(function (err) {
+        errBox.textContent = err.message;
+        errBox.hidden = false;
+        btn.disabled = false;
+      });
+    });
+
+    var dayInput = box.querySelector('#pb-day');
+    if (dayInput) dayInput.addEventListener('change', function () {
+      if (!dayInput.value) return;
+      provBookDay = dayInput.value;
+      paintProviderSlots(c);
+    });
+
+    if (!box.dataset.wired) {
+      box.dataset.wired = '1';
+      box.addEventListener('click', function (e) {
+        var bump = e.target.closest('[data-btaken]');
+        if (bump) {
+          var s = slots[bump.getAttribute('data-bid')];
+          if (!s) return;
+          var cap = Number(s.capacity) || 0;
+          var v = (Number(s.taken) || 0) + Number(bump.getAttribute('data-btaken'));
+          bump.disabled = true;
+          FB.slotTaken(c, s, Math.max(0, Math.min(cap, v))).then(function () {
+            paintProviderSlots(c);
+          }).catch(function (err) { bump.disabled = false; toast(err.message); });
+          return;
+        }
+        var served = e.target.closest('[data-bserved]');
+        var cancel = e.target.closest('[data-bcancel]');
+        var hit = served || cancel;
+        if (!hit) return;
+        var id = hit.getAttribute(served ? 'data-bserved' : 'data-bcancel');
+        var bk = partnerBookings.filter(function (x) { return x.id === id; })[0];
+        if (!bk) return;
+        hit.disabled = true;
+        FB.setBookingStatus(c, bk, served ? 'served' : 'cancelled').then(function () {
+          paintProviderSlots(c);
+        }).catch(function (err) { hit.disabled = false; toast(err.message); });
+      });
+    }
+  }
+
+  function startPartnerBookings() {
+    if (bookingsStop || !me) return;
+    bookingsStop = FB.onPartnerBookings(function (rows, err) {
+      partnerBookings = rows || [];
+      if (err) return;
+      var focused = document.activeElement;
+      if (focused && focused.closest && focused.closest('#prov-book')) return;
+      var c = provClinicId ? all.filter(function (x) { return x.id === provClinicId; })[0] : null;
+      if (c && catOf(c).id === 'beauty' && $('prov-book')) paintProviderSlots(c);
+    });
+  }
+
   /* the counters, live: one small collection, so a ticket the partner moves
      on shows up on every phone looking at that listing */
   FB.onQueues(function (rows, err) {
@@ -1197,6 +1636,29 @@
     }
   });
 
+  /* the beauty board, live: a seat someone takes, or a count the partner
+     corrects, shows up on every phone looking at that listing */
+  FB.onSlots(function (rows, err) {
+    slots = {};
+    (rows || []).forEach(function (s) { if (s && s.id) slots[s.id] = s; });
+    if (err) { if (window.console) console.warn('Bookings:', err.message); return; }
+
+    var focused = document.activeElement;
+    if (focused && focused.closest && (focused.closest('#b-form') || focused.closest('#prov-book'))) return;
+
+    if (modalOpen && bookPlaceId) {
+      var open = all.filter(function (c) { return c.id === bookPlaceId; })[0];
+      if (open && catOf(open).id === 'beauty') paintBooking(open);
+      return;
+    }
+    var r = currentRoute();
+    if (r === 'find' || r === 'cat') { renderFind(); return; }
+    if (r === 'partner' || r === 'provider') {
+      var pc = provClinicId ? all.filter(function (x) { return x.id === provClinicId; })[0] : null;
+      if (pc && catOf(pc).id === 'beauty' && $('prov-book')) paintProviderSlots(pc);
+    }
+  });
+
   /* A configured database that never answers (wrong config, Firestore not
      created yet, rules not published) leaves the site with nothing to show.
      Say so instead of presenting an empty directory as if it were correct. */
@@ -1217,6 +1679,7 @@
     me = u;
     savedIds = (u && u.saved) || [];
     if (!u && ordersStop) { ordersStop(); ordersStop = null; partnerOrders = []; }
+    if (!u && bookingsStop) { bookingsStop(); bookingsStop = null; partnerBookings = []; }
     syncAccountBtn();
     startReminderClock();
     var r = currentRoute();
@@ -1430,6 +1893,7 @@
       (dist != null ? '<span class="dist">' + esc(fmtDist(dist)) + ' away · ' + esc(fmtTravel(dist)) + '</span>' : '') +
       (c.hours ? '<span>' + esc(c.hours) + '</span>' : '') +
       queueLine(c) +
+      slotLine(c) +
       '</div>' +
       (c.pricing ? '<div class="meta"><span class="cost"><svg class="ic"><use href="#i-scale"/></svg>' + esc(c.pricing) + '</span></div>' : '') +
       (tags ? '<div class="meta"><span>' + esc(tags) + '</span></div>' : '') +
@@ -2271,6 +2735,7 @@
       '</div>' +
 
       (k.id === 'food' ? '<section class="prov-card" id="prov-queue" style="margin-top:1rem"></section>' : '') +
+      (k.id === 'beauty' ? '<section class="prov-card" id="prov-book" style="margin-top:1rem"></section>' : '') +
 
       (c.lastStatusAt && (s.key === 'stale' || s.key === 'unknown' || s.key === 'hidden')
         ? '<div class="panel" style="border-color:var(--warn)"><h3><svg class="ic"><use href="#i-warn"/></svg> Your status is out of date</h3>' +
@@ -2339,6 +2804,7 @@
     wireProviderForm(body, c, false);
     wireReminderCard(body);
     if (k.id === 'food') { startPartnerOrders(); paintProviderQueue(c); }
+    if (k.id === 'beauty') { provBookDay = null; startPartnerBookings(); paintProviderSlots(c); }
     maybeRemind(c);
 
     FB.history(c.id).then(function (rows) {

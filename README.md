@@ -217,6 +217,32 @@ and the wait is the queue itself.
 - **Rules:** the queue and order rules are in `firestore.rules`; **republish
   them** in Firebase (Firestore → Rules → Publish) or ordering will be refused.
 
+## Booking a time: the wait time in Beauty
+
+Food sells places in a queue; a salon, kinyozi or spa sells **appointments**. The
+board is the partner's day, cut into times.
+
+- **A partner** opens the partner console to **Bookings and wait time**: the day,
+  opening and closing time, how many minutes one appointment takes, and how many
+  people they can take at once. **Save these times** puts the day on the board.
+  Each time then shows `booked / places` with **−** and **+**, so a booking taken
+  by phone or at the counter is counted too — that is how the board stays true.
+  "Booked with you" lists the names and services from the site, with **Served**
+  and **Cancel**.
+- **A customer** opens a Beauty listing and sees the next free time and how long
+  until it, then the times for the next two days: places still free are tappable,
+  full ones are struck through. Tapping one asks for a name and what they are
+  coming in for, and holds the place. The booking is kept on their own device;
+  they can cancel it from the listing and it frees the place again.
+- **What is stored:** `slots/{listing_day_time}` holds only the day, the time,
+  how many places there are and how many are booked — no names — so it is
+  public, which is how anyone can see what is still free. `bookings` holds the
+  name and the service, readable only by the business that owns the listing and
+  the Front Belt team.
+- **Rules:** the `slots` and `bookings` rules are in `firestore.rules`;
+  **republish them** in Firebase (Firestore → Rules → Publish) or booking will
+  be refused.
+
 If the live database drops for a moment, the site now reconnects on its own
 (2.5s, then 5, 10, 20, 30 seconds, up to twenty tries) and keeps the listings it
 already has on screen, instead of leaving sample listings until a reload.

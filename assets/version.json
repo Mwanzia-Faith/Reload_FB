@@ -1,5 +1,5 @@
 {
-  "app": "2026-12-05.2",
+  "app": "2026-12-06.1",
   "icon": "buckle-f-2",
-  "note": "food queue with order-ahead wait times, and the database now retries on its own"
+  "note": "beauty listings sell bookable times: free times, the wait until the next one, and a board the partner keeps"
 }

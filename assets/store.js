@@ -34,6 +34,8 @@
   var reqCbs = [];
   var queueCbs = [];
   var orderCbs = [];
+  var slotCbs = [];
+  var bookingCbs = [];
   /* the live database can drop for a moment — a phone changing network, a
      tab waking up, a busy minute at Google. One failure used to leave the
      site on sample listings until someone reloaded it by hand. These count
@@ -77,6 +79,8 @@
     if (!state.updates) state.updates = [];
     if (!state.queues) state.queues = {};
     if (!state.orders) state.orders = [];
+    if (!state.slots) state.slots = {};
+    if (!state.bookings) state.bookings = [];
     return state;
   }
 
@@ -108,6 +112,39 @@
     }).sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
   }
 
+  /* demo-mode appointment board: one record per listing, day and time, in
+     exactly the shape the live database uses (slots/{listing_day_time}) */
+  function demoSlots() {
+    var s = loadState(), out = [];
+    Object.keys(s.slots || {}).forEach(function (id) {
+      var sl = clone(s.slots[id]);
+      sl.id = id;
+      out.push(sl);
+    });
+    return out;
+  }
+  function demoBookings(uid) {
+    return (loadState().bookings || []).filter(function (b) {
+      return uid && b.ownerUid === uid;
+    }).sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); });
+  }
+
+  /* a slot id is its listing, day and time, so two people saving the same
+     day cannot end up with two boards */
+  function slotId(listingId, day, time) {
+    return listingId + '_' + String(day).replace(/-/g, '') + '_' + String(time).replace(/:/g, '');
+  }
+  function hmToMin(v) {
+    var p = String(v || '').split(':');
+    var h = Number(p[0]), m = Number(p[1]);
+    if (!isFinite(h) || !isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) return null;
+    return h * 60 + m;
+  }
+  function minToHM(min) {
+    var h = Math.floor(min / 60), m = min % 60;
+    return ('0' + h).slice(-2) + ':' + ('0' + m).slice(-2);
+  }
+
   function persist() {
     try { localStorage.setItem(DEMO_KEY, JSON.stringify(state)); } catch (e) { /* ignore */ }
     emit();
@@ -124,6 +161,10 @@
     var me = currentUser();
     var os = demoOrders(me ? me.uid : null);
     orderCbs.forEach(function (cb) { try { cb(os, null); } catch (e) { console.error(e); } });
+    var ss = demoSlots();
+    slotCbs.forEach(function (cb) { try { cb(ss, null); } catch (e) { console.error(e); } });
+    var bs = demoBookings(me ? me.uid : null);
+    bookingCbs.forEach(function (cb) { try { cb(bs, null); } catch (e) { console.error(e); } });
     authCbs.forEach(function (cb) { try { cb(currentUser()); } catch (e) { console.error(e); } });
   }
 
@@ -910,6 +951,258 @@
         if (status === 'done') qp.done = Math.max(0, Number(order.no) || 0);
         b.update(S.dbLib.doc(S.db, 'queues', listing.id), qp);
         return b.commit();
+      }).catch(function (err) { throw friendly(err); });
+    },
+
+    /* ---- the appointment board (Beauty) -------------------------------
+       A salon, kinyozi or spa sells times, not tickets. The day is cut into
+       slots the partner sets (how many minutes each, how many people at
+       once) and each time lives in slots/{listing_day_time} with only a
+       count of bookings — no names — so the public may read it and see
+       which times are still free. Bookings sit in `bookings`, readable
+       only by the business and the team; the Front Belt team sees both. */
+    onSlots: function (cb) {
+      if (MODE === 'demo') {
+        var send = function (rows, err) { cb(rows, err); };
+        slotCbs.push(send);
+        cb(demoSlots(), null);
+        return function () { slotCbs = slotCbs.filter(function (f) { return f !== send; }); };
+      }
+      var stopS = null;
+      loadSdk().then(function (S) {
+        stopS = S.dbLib.onSnapshot(S.dbLib.collection(S.db, 'slots'), function (snap) {
+          cb(snap.docs.map(function (d) { var o = d.data(); o.id = d.id; return o; }), null);
+        }, function (err) { cb([], friendly(err)); });
+      }).catch(function (err) { cb([], friendly(err)); });
+      return function () { if (stopS) stopS(); };
+    },
+
+    /* the partner sets the day: open, close, minutes a slot and people at
+       once. Times already booked keep their count; times no longer in the
+       window come off the board. */
+    saveDaySlots: function (listing, cfg) {
+      var day = String((cfg && cfg.day) || '');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return Promise.reject(new Error('Pick the day these times are for.'));
+      var open = hmToMin(cfg && cfg.open), close = hmToMin(cfg && cfg.close);
+      var mins = Number(cfg && cfg.minutes), chairs = Number(cfg && cfg.chairs);
+      if (open == null || close == null) return Promise.reject(new Error('Set the time you open and the time you close.'));
+      if (close <= open) return Promise.reject(new Error('Closing time has to be after opening time.'));
+      if (!isFinite(mins) || mins < 5 || mins > 240) return Promise.reject(new Error('Set how long one appointment takes — 5 to 240 minutes.'));
+      if (!isFinite(chairs) || chairs < 1 || chairs > 20) return Promise.reject(new Error('Set how many people you can take at the same time — 1 to 20.'));
+      var times = [];
+      for (var m = open; m + mins <= close; m += mins) times.push(minToHM(m));
+      if (!times.length) return Promise.reject(new Error('That window is too short for even one appointment.'));
+      var accepting = !!(cfg && cfg.accepting);
+      var now = new Date().toISOString();
+      var build = function (prev) {
+        var p = prev || {};
+        return {
+          listingId: listing.id,
+          listingName: listing.name || '',
+          ownerUid: listing.ownerUid || '',
+          day: day,
+          time: prev ? prev.time : '',
+          minutes: Math.round(mins),
+          capacity: Math.round(chairs),
+          taken: Math.min(Number(p.taken) || 0, Math.round(chairs)),
+          accepting: accepting,
+          updatedAt: now
+        };
+      };
+      if (MODE === 'demo') {
+        var s = loadState();
+        Object.keys(s.slots || {}).forEach(function (k) {
+          var sl = s.slots[k];
+          if (sl.listingId === listing.id && sl.day === day && times.indexOf(sl.time) === -1) delete s.slots[k];
+        });
+        times.forEach(function (t) {
+          var id = slotId(listing.id, day, t);
+          var next = build(s.slots[id]);
+          next.time = t;
+          s.slots[id] = next;
+        });
+        persist();
+        return Promise.resolve(times.length);
+      }
+      return loadSdk().then(function (S) {
+        var col = S.dbLib.collection(S.db, 'slots');
+        return S.dbLib.getDocs(S.dbLib.query(col, S.dbLib.where('listingId', '==', listing.id))).then(function (snap) {
+          var existing = {};
+          snap.docs.forEach(function (d) {
+            var sl = d.data() || {};
+            if (sl.day === day) existing[sl.time] = { id: d.id, data: sl };
+          });
+          var b = S.dbLib.writeBatch(S.db);
+          Object.keys(existing).forEach(function (t) {
+            if (times.indexOf(t) === -1) b.delete(S.dbLib.doc(S.db, 'slots', existing[t].id));
+          });
+          times.forEach(function (t) {
+            var ref = S.dbLib.doc(S.db, 'slots', slotId(listing.id, day, t));
+            var next = build(existing[t] ? existing[t].data : null);
+            next.time = t;
+            b.set(ref, next, { merge: true });
+          });
+          return b.commit();
+        }).then(function () { return times.length; });
+      }).catch(function (err) { throw friendly(err); });
+    },
+
+    /* the partner records bookings taken at the counter or by phone, so the
+       board a customer sees matches the book on the desk */
+    slotTaken: function (listing, slot, value) {
+      if (!slot || !slot.id) return Promise.reject(new Error('That time is not on the board.'));
+      var v = Math.round(Number(value));
+      var cap = Number(slot.capacity) || 0;
+      if (!isFinite(v) || v < 0 || v > cap) return Promise.reject(new Error('Bookings for a time must be between 0 and ' + cap + '.'));
+      var now = new Date().toISOString();
+      if (MODE === 'demo') {
+        var s = loadState();
+        if (!s.slots[slot.id]) return Promise.reject(new Error('That time is no longer on the board.'));
+        s.slots[slot.id].taken = v;
+        s.slots[slot.id].updatedAt = now;
+        persist();
+        return Promise.resolve();
+      }
+      return loadSdk().then(function (S) {
+        return S.dbLib.updateDoc(S.dbLib.doc(S.db, 'slots', slot.id), { taken: v, updatedAt: now });
+      }).catch(function (err) { throw friendly(err); });
+    },
+
+    /* a customer takes one seat at one time: one transaction checks the seat
+       is free, writes the booking and counts it, so two people tapping the
+       last chair cannot both get it */
+    bookSlot: function (listing, slot, info) {
+      var name = String((info && info.name) || '').trim();
+      var service = String((info && info.service) || '').trim();
+      if (!slot || !slot.id) return Promise.reject(new Error('Pick a time first.'));
+      if (!name) return Promise.reject(new Error('Put the name the counter should call.'));
+      if (!service) return Promise.reject(new Error('Say what you are coming in for.'));
+      if (name.length > 60 || service.length > 200) return Promise.reject(new Error('Keep the name and the service under 60 and 200 characters.'));
+      var entry = {
+        listingId: listing.id,
+        listingName: listing.name || '',
+        ownerUid: listing.ownerUid || '',
+        customerUid: (currentUser() || {}).uid || null,
+        name: name,
+        service: service,
+        slotId: slot.id,
+        day: slot.day,
+        time: slot.time,
+        status: 'booked',
+        createdAt: new Date().toISOString()
+      };
+      if (MODE === 'demo') {
+        var s = loadState();
+        var sl = s.slots[slot.id];
+        if (!sl) return Promise.reject(new Error('That time is no longer on the board. Pick another.'));
+        if (sl.accepting === false) return Promise.reject(new Error('This business has paused bookings. Call them instead.'));
+        if ((Number(sl.taken) || 0) >= (Number(sl.capacity) || 0)) return Promise.reject(new Error('That time just filled up. Pick another.'));
+        sl.taken = (Number(sl.taken) || 0) + 1;
+        sl.updatedAt = new Date().toISOString();
+        entry.id = rid('b_');
+        s.bookings.unshift(entry);
+        persist();
+        return Promise.resolve({ id: entry.id, day: entry.day, time: entry.time });
+      }
+      return loadSdk().then(function (S) {
+        var ref = S.dbLib.doc(S.db, 'slots', slot.id);
+        return S.dbLib.runTransaction(S.db, function (tx) {
+          return tx.get(ref).then(function (snap) {
+            if (!snap.exists()) throw new Error('That time is no longer on the board. Pick another.');
+            var sl = snap.data() || {};
+            if (sl.accepting === false) throw new Error('This business has paused bookings. Call them instead.');
+            if ((Number(sl.taken) || 0) >= (Number(sl.capacity) || 0)) throw new Error('That time just filled up. Pick another.');
+            var bookRef = S.dbLib.doc(S.dbLib.collection(S.db, 'bookings'));
+            tx.set(bookRef, entry);
+            tx.update(ref, { taken: (Number(sl.taken) || 0) + 1, updatedAt: new Date().toISOString() });
+            return { id: bookRef.id, day: entry.day, time: entry.time };
+          });
+        });
+      }).catch(function (err) { throw friendly(err); });
+    },
+
+    cancelBooking: function (booking, slot) {
+      if (!booking || !booking.id) return Promise.resolve();
+      var now = new Date().toISOString();
+      var slotRef = booking.slotId || (slot && slot.id) || '';
+      /* demo records are the live objects, so the old status is read first */
+      var wasCancelled = booking.status === 'cancelled';
+      if (MODE === 'demo') {
+        var s = loadState();
+        var b = (s.bookings || []).filter(function (x) { return x.id === booking.id; })[0];
+        if (b) { b.status = 'cancelled'; b.updatedAt = now; }
+        var sl = s.slots[slotRef];
+        if (sl && !wasCancelled) sl.taken = Math.max(0, (Number(sl.taken) || 0) - 1);
+        persist();
+        return Promise.resolve();
+      }
+      return loadSdk().then(function (S) {
+        var bRef = S.dbLib.doc(S.db, 'bookings', booking.id);
+        var sRef = S.dbLib.doc(S.db, 'slots', slotRef);
+        return S.dbLib.runTransaction(S.db, function (tx) {
+          return tx.get(sRef).then(function (snap) {
+            tx.update(bRef, { status: 'cancelled', updatedAt: now });
+            if (snap.exists() && !wasCancelled) {
+              var sl = snap.data() || {};
+              tx.update(sRef, { taken: Math.max(0, (Number(sl.taken) || 0) - 1), updatedAt: now });
+            }
+            return null;
+          });
+        });
+      }).catch(function (err) { throw friendly(err); });
+    },
+
+    /* every booking this partner owns; the console filters by day and time */
+    onPartnerBookings: function (cb) {
+      var u = currentUser();
+      if (MODE === 'demo') {
+        var send = function (rows, err) { cb(rows, err); };
+        bookingCbs.push(send);
+        cb(demoBookings(u ? u.uid : null), null);
+        return function () { bookingCbs = bookingCbs.filter(function (f) { return f !== send; }); };
+      }
+      if (!u) { cb([], null); return function () {}; }
+      var stopB = null;
+      loadSdk().then(function (S) {
+        stopB = S.dbLib.onSnapshot(
+          S.dbLib.query(S.dbLib.collection(S.db, 'bookings'), S.dbLib.where('ownerUid', '==', u.uid)),
+          function (snap) {
+            cb(snap.docs.map(function (d) { var o = d.data(); o.id = d.id; return o; }), null);
+          }, function (err) { cb([], friendly(err)); });
+      }).catch(function (err) { cb([], friendly(err)); });
+      return function () { if (stopB) stopB(); };
+    },
+
+    /* served, or cancelled by the business (which frees the seat again) */
+    setBookingStatus: function (listing, booking, status) {
+      if (!booking || !booking.id) return Promise.resolve();
+      var now = new Date().toISOString();
+      var slotRef = booking.slotId || '';
+      /* demo records are the live objects: read the old status before it is
+         overwritten, or a cancel would never give the place back */
+      var wasCancelled = booking.status === 'cancelled';
+      if (MODE === 'demo') {
+        var s = loadState();
+        var b = (s.bookings || []).filter(function (x) { return x.id === booking.id; })[0];
+        if (b) { b.status = status; b.updatedAt = now; }
+        var sl = s.slots[slotRef];
+        if (sl && status === 'cancelled' && !wasCancelled) sl.taken = Math.max(0, (Number(sl.taken) || 0) - 1);
+        persist();
+        return Promise.resolve();
+      }
+      return loadSdk().then(function (S) {
+        var bRef = S.dbLib.doc(S.db, 'bookings', booking.id);
+        var sRef = S.dbLib.doc(S.db, 'slots', slotRef);
+        return S.dbLib.runTransaction(S.db, function (tx) {
+          return tx.get(sRef).then(function (snap) {
+            tx.update(bRef, { status: status, updatedAt: now });
+            if (snap.exists() && status === 'cancelled' && !wasCancelled) {
+              var sl = snap.data() || {};
+              tx.update(sRef, { taken: Math.max(0, (Number(sl.taken) || 0) - 1), updatedAt: now });
+            }
+            return null;
+          });
+        });
       }).catch(function (err) { throw friendly(err); });
     },
 
