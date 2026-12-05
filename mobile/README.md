@@ -95,6 +95,14 @@ on the new version. No APK, no store upload. Only the files that ship inside
 the app — `native-links.js`, `live-sync.js`, the launcher icon — need a new
 build.
 
+**This also covers apps already on a phone.** An installed app compares the
+version it shipped with against the live one every time it opens, so a phone
+holding a build from before the change reloads the live site the next time the
+app is opened — no reinstall, no Play Store update. The one exception is the
+very first build (before this check shipped at all): an app with no version
+check in it has nothing to run, so that single install has to be done once by
+hand. Every build after it follows the site on its own.
+
 What still needs the network: listings, sign-in, the daily status and the
 partner console. Those are Firestore, and the app talks to the same Firebase
 project as the website — no extra configuration, no `google-services.json`
