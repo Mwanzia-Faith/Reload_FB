@@ -222,13 +222,13 @@ service cloud.firestore {
         || (signedIn() && resource.data.customerUid == request.auth.uid);
 
       allow create: if request.resource.data.status == 'booked'
-        && request.resource.data.keys().hasOnly(['listingId', 'listingName', 'ownerUid', 'customerUid', 'name', 'service', 'slotId', 'day', 'time', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['listingId', 'listingName', 'ownerUid', 'customerUid', 'name', 'serviceName', 'slotId', 'day', 'time', 'status', 'createdAt'])
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 60
-        && request.resource.data.service is string
-        && request.resource.data.service.size() > 0
-        && request.resource.data.service.size() <= 200
+        && request.resource.data.serviceName is string
+        && request.resource.data.serviceName.size() > 0
+        && request.resource.data.serviceName.size() <= 200
         && request.resource.data.day is string
         && request.resource.data.time is string
         && request.resource.data.slotId is string;

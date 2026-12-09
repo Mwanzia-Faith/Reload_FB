@@ -1073,7 +1073,7 @@
        last chair cannot both get it */
     bookSlot: function (listing, slot, info) {
       var name = String((info && info.name) || '').trim();
-      var service = String((info && info.service) || '').trim();
+      var service = String((info && info.serviceName) || '').trim();
       if (!slot || !slot.id) return Promise.reject(new Error('Pick a time first.'));
       if (!name) return Promise.reject(new Error('Put the name the counter should call.'));
       if (!service) return Promise.reject(new Error('Say what you are coming in for.'));
@@ -1084,7 +1084,7 @@
         ownerUid: listing.ownerUid || '',
         customerUid: (currentUser() || {}).uid || null,
         name: name,
-        service: service,
+        serviceName: service,
         slotId: slot.id,
         day: slot.day,
         time: slot.time,

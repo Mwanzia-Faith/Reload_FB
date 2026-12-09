@@ -1348,7 +1348,7 @@
       body = '<div class="qticket ' + (past ? 'done' : 'ready') + '">' +
         '<span class="qno">' + esc(slotLabel(mine.time)) + '</span>' +
         '<span class="qtxt"><strong>' + esc(past ? 'Your appointment was ' + dayLabel(mine.day) : 'Booked · ' + dayLabel(mine.day)) + '</strong>' +
-        '<small>' + esc(mine.name) + ' · ' + esc(mine.service) + '</small></span>' +
+        '<small>' + esc(mine.name) + ' · ' + esc(mine.serviceName) + '</small></span>' +
         '<span class="qacts">' +
         (past
           ? '<button class="btn btn-ghost btn-sm" type="button" data-bagain="1">Book another time</button>'
@@ -1447,10 +1447,10 @@
       var btn = form.querySelector('button[type="submit"]');
       btn.disabled = true;
       btn.innerHTML = '<span class="spin"></span> Booking…';
-      FB.bookSlot(c, slot, { name: name, service: service }).then(function (r) {
+      FB.bookSlot(c, slot, { name: name, serviceName: service }).then(function (r) {
         keepMyBooking(c.id, {
           id: r.id, slotId: slot.id, listingId: c.id,
-          day: r.day, time: r.time, name: name, service: service,
+          day: r.day, time: r.time, name: name, serviceName: service,
           at: new Date().toISOString()
         });
         bookingPick = null;
@@ -1511,7 +1511,7 @@
       return '<div class="prov-order">' +
         '<span class="qno">' + esc(slotLabel(b.time)) + '</span>' +
         '<span class="qtxt"><strong>' + esc(b.name) + '</strong>' +
-        '<small>' + esc(b.service) + ' · booked ' + esc(ago(b.createdAt)) + '</small></span>' +
+        '<small>' + esc(b.serviceName) + ' · booked ' + esc(ago(b.createdAt)) + '</small></span>' +
         '<span class="qacts">' +
         (b.status === 'served'
           ? '<span class="qwait">Served</span>'
