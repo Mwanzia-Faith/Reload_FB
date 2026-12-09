@@ -396,6 +396,13 @@ details p{color:var(--muted);margin-top:.6rem;font-size:.93rem}
 }
 .cta-band .lead{margin-top:.5rem;max-width:52ch}
 
+/* ---------- one account, several businesses ---------- */
+.bizbar{display:flex;justify-content:space-between;align-items:flex-end;gap:1rem;flex-wrap:wrap;margin-bottom:.9rem}
+.bizpick{display:flex;flex-direction:column;gap:.3rem;font-size:.8rem;font-weight:700;color:var(--muted);min-width:min(320px,100%)}
+.bizpick .field{font-weight:600}
+.bizpick-txt{display:flex;flex-direction:column;gap:.15rem;margin:0}
+.bizpick-txt small{color:var(--muted);font-weight:600}
+
 /* ---------- the partner way-in on a category page ---------- */
 .become{margin:1rem 0 .2rem}
 .become-card{

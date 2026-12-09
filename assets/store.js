@@ -181,7 +181,7 @@
     if (!s.session) return null;
     var u = s.users.filter(function (x) { return x.uid === s.session; })[0];
     if (!u) return null;
-    return { uid: u.uid, email: u.email, name: u.name, role: u.role, saved: u.saved || [] };
+    return { uid: u.uid, email: u.email, name: u.name, role: u.role, saved: u.saved || [], staff: u.staff || [] };
   }
 
   /* password digest — SHA-256 when the browser allows it, else a local hash.
@@ -222,7 +222,7 @@
   }
 
   function publicUser(u) {
-    return { uid: u.uid, email: u.email, name: u.name, role: u.role, saved: u.saved || [] };
+    return { uid: u.uid, email: u.email, name: u.name, role: u.role, saved: u.saved || [], staff: u.staff || [] };
   }
 
   function demoSignIn(o) {
@@ -345,6 +345,7 @@
           email: U.email || '',
           role: fbPendingRole === 'provider' ? 'provider' : 'patient',
           saved: [],
+          staff: [],
           createdAt: new Date().toISOString()
         };
         return S.dbLib.setDoc(ref, base).then(function () { return base; });
@@ -352,13 +353,13 @@
     }).then(function (profile) {
       fbUser = {
         uid: U.uid, email: U.email || '', name: profile.name || '',
-        role: profile.role || 'patient', saved: profile.saved || []
+                    role: profile.role || 'patient', saved: profile.saved || [], staff: profile.staff || []
       };
       authCbs.forEach(function (cb) { try { cb(fbUser); } catch (e) {} });
       connectClinics();
     }).catch(function (err) {
       console.error('Profile load failed', err);
-      fbUser = { uid: U.uid, email: U.email || '', name: '', role: 'patient', saved: [] };
+      fbUser = { uid: U.uid, email: U.email || '', name: '', role: 'patient', saved: [], staff: [] };
       authCbs.forEach(function (cb) { try { cb(fbUser); } catch (e) {} });
       connectClinics();
     });
@@ -665,6 +666,10 @@
         waitMinutes: patch.waitMinutes == null ? null : Number(patch.waitMinutes),
         busy: Number(patch.busy || 0),
         note: String(patch.note || ''),
+        /* whose name the business chose in the console: the owner or one of
+           the people they put in charge. It is a record of the update, not an
+           identity check — the account is what proves the update was allowed. */
+        by: String(patch.by || (currentUser() || {}).name || ''),
         createdAt: new Date().toISOString()
       };
       var s;
@@ -673,7 +678,8 @@
         var c = s.clinics.filter(function (x) { return x.id === id; })[0];
         if (!c) return Promise.reject(new Error('That clinic no longer exists.'));
         Object.assign(c, entry, { lastStatusAt: entry.createdAt, updatedAt: entry.createdAt });
-        entry.id = rid('h_'); entry.clinicId = id; entry.by = (currentUser() || {}).name || 'clinic';
+        entry.id = rid('h_'); entry.clinicId = id;
+        if (!entry.by) entry.by = (currentUser() || {}).name || 'clinic';
         s.updates.unshift(entry);
         persist();
         return Promise.resolve();
@@ -1228,6 +1234,34 @@
         fbUser.saved = saved;
         authCbs.forEach(function (cb) { try { cb(fbUser); } catch (e) {} });
         return idx === -1;
+      }).catch(function (err) { throw friendly(err); });
+    },
+
+    /* ---- the people a partner put in charge of updating ----
+       A partner may run several businesses from one account, and the person at
+       the counter may be the one who knows the wait. The account stays the
+       partner's; these are the names they pick from when they save, and the
+       history keeps the name with the update. They live on the account, so a
+       name added once is there for every business the account holds. */
+    setStaff: function (names) {
+      var clean = (names || []).map(function (n) { return String(n || '').trim(); })
+        .filter(Boolean).slice(0, 20);
+      var u = currentUser();
+      if (!u) return Promise.reject(new Error('Sign in first.'));
+      if (MODE === 'demo') {
+        var s = loadState();
+        var row = s.users.filter(function (x) { return x.uid === u.uid; })[0];
+        if (row) row.staff = clean;
+        persist();
+        authCbs.forEach(function (cb) { try { cb(currentUser()); } catch (e) {} });
+        return Promise.resolve(clean);
+      }
+      return loadSdk().then(function (S) {
+        return S.dbLib.updateDoc(S.dbLib.doc(S.db, 'users', u.uid), { staff: clean });
+      }).then(function () {
+        fbUser.staff = clean;
+        authCbs.forEach(function (cb) { try { cb(fbUser); } catch (e) {} });
+        return clean;
       }).catch(function (err) { throw friendly(err); });
     }
   };

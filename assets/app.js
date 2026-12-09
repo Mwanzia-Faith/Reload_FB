@@ -110,6 +110,7 @@
   var map = null, mapLayer = null, mapReady = false, mapLoading = null;
   var lastReqs = [];
   var provClinicId = null;
+  var addingBiz = false;   /* the add-a-listing form is open inside the console */
   var adminFilter = { q: '', f: '' };
 
   /* the food queue: counters by listing id, the partner's orders, and the
@@ -328,9 +329,42 @@
     return live;
   }
 
+  /* A partner account can hold several businesses — a salon and a bakery, a
+     clinic in two areas. `all` already carries every listing this account owns,
+     because the store listens on ownerUid.
+     The person in charge updates under this same account: they are names, not
+     separate logins, so no rules change is needed and no one forgets a password. */
+  function clinicsForMe() {
+    if (!me) return [];
+    return all.filter(function (c) { return c.ownerUid === me.uid; })
+      .sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || '')); });
+  }
+
   function clinicForMe() {
-    if (!me) return null;
-    return all.filter(function (c) { return c.ownerUid === me.uid; })[0] || null;
+    return clinicsForMe()[0] || null;
+  }
+
+  function staffNames() {
+    return (me && me.staff) ? me.staff.slice() : [];
+  }
+
+  /* the bar that says which business you are looking at, and opens the way to
+     another one */
+  function switchBar(mine, c) {
+    if (!mine || !mine.length) return '';
+    var sel = mine.length > 1
+      ? '<label class="bizpick">Your businesses<select class="field" id="prov-switch">' +
+        mine.map(function (x) {
+          return '<option value="' + esc(x.id) + '"' + (c && x.id === c.id ? ' selected' : '') + '>' +
+            esc(x.name || '(no name yet)') + ' · ' + esc(catOf(x).label) +
+            (approved(x) ? '' : ' · in review') + '</option>';
+        }).join('') + '</select></label>'
+      : '<p class="bizpick-txt"><strong>' + esc((c && c.name) || 'Your business') + '</strong>' +
+        '<small>' + esc(c ? catOf(c).label : '') + '</small></p>';
+    return '<div class="prov-card bizbar">' + sel +
+      '<button class="btn btn-primary btn-sm" type="button" data-addbiz="1">' +
+      '<svg class="ic"><use href="#i-plus"/></svg> Add another business</button>' +
+      '</div>';
   }
 
   function routeForRole(u) {
@@ -2656,8 +2690,13 @@
       return;
     }
 
-    var c = clinicForMe();
-    if (!c && me.role === 'admin') {
+    var mine = clinicsForMe();
+    var c = null;
+    if (!addingBiz && mine.length) {
+      c = mine.filter(function (x) { return x.id === provClinicId; })[0] || mine[0];
+      provClinicId = c.id;
+    }
+    if (!c && !mine.length && me.role === 'admin') {
       $('prov-title').textContent = 'You are signed in as the Front Belt team';
       $('prov-sub').textContent = '';
       body.innerHTML = gate('Team accounts do not own a listing',
@@ -2667,9 +2706,15 @@
       return;
     }
     if (!c) {
-      $('prov-title').textContent = 'Add your listing';
-      $('prov-sub').textContent = 'Takes about three minutes. The Front Belt team reviews it before it appears publicly.';
+      $('prov-title').textContent = mine.length ? 'Add another business' : 'Add your listing';
+      $('prov-sub').textContent = mine.length
+        ? 'It goes under the same account as your other businesses, and the team reviews it before it appears. Pick its category first — the form follows it.'
+        : 'Takes about three minutes. The Front Belt team reviews it before it appears publicly.';
       body.innerHTML =
+        (mine.length ? '<div class="prov-card bizbar"><button class="btn btn-ghost btn-sm" type="button" data-cancelbiz="1">' +
+          '<svg class="ic"><use href="#i-arrow"/></svg> Back to my businesses</button>' +
+          '<p class="bizpick-txt"><small>You already have ' + mine.length +
+          (mine.length === 1 ? ' business' : ' businesses') + ' on this account.</small></p></div>' : '') +
         '<div class="panel" style="margin-bottom:1rem">' +
         '<h3><svg class="ic"><use href="#i-doc"/></svg> What happens after you send it</h3>' +
         '<ol class="tracker compact">' +
@@ -2693,7 +2738,7 @@
       $('prov-title').textContent = denied ? 'Your listing needs a fix' : 'Your listing is with us';
       $('prov-sub').textContent = (c.name || 'Your listing') + (c.type ? ' · ' + c.type : '') + (c.area ? ' · ' + c.area : '');
       $('prov-view-link').hidden = true;
-      body.innerHTML = trackerHTML(c) +
+      body.innerHTML = switchBar(mine, c) + trackerHTML(c) +
         (denied ? deniedPanel(c) : waitingPanel(c)) +
         '<form class="prov-card stack" id="profile-form" style="margin-top:1rem">' +
         '<h3><svg class="ic"><use href="#i-edit"/></svg> Your details</h3>' +
@@ -2718,6 +2763,9 @@
     var s = statusOf(c);
     var k = catOf(c);
     var busyLevel = c.busy >= 70 ? 85 : c.busy >= 40 ? 50 : 20;
+    var staff = staffNames();
+    var byOpts = '<option value="">Me — ' + esc(me.name || me.email) + '</option>' +
+      staff.map(function (n) { return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('');
     var pending = null; /* filled by request fetch below */
 
     var trustSteps = ['Listed', 'Verified', 'Trusted', 'Certified'];
@@ -2752,7 +2800,7 @@
       '<button class="btn btn-ghost btn-sm" type="button" data-verify="' + esc(c.id) + '"><svg class="ic"><use href="#i-shield"/></svg> Apply for an upgrade</button>' +
       '</section>';
 
-    body.innerHTML = trackerHTML(c) + planCard(c) + premierCard(c) +
+    body.innerHTML = switchBar(mine, c) + trackerHTML(c) + planCard(c) + premierCard(c) +
       '<div class="statrow" style="margin-top:1rem">' +
       '<div class="stat"><b>' + esc(c.trust || 'Listed') + '</b><span>Trust level</span></div>' +
       statusStat +
@@ -2793,6 +2841,7 @@
       '<option value="85"' + (busyLevel === 85 ? ' selected' : '') + '>Busy</option>' +
       '</select></label>' +
       '</div>' +
+      '<label>Who is updating<select class="field" id="st-by">' + byOpts + '</select></label>' +
       '<label>Note for customers (optional)<input class="field" id="st-note" maxlength="120" value="' + esc(c.note || '') + '" placeholder="e.g. Doctor in until 1 pm"></label>' +
       '<button class="btn btn-primary" type="submit"><svg class="ic"><use href="#i-refresh"/></svg> Save today\'s status</button>' +
       '</form>' +
@@ -2805,6 +2854,13 @@
 
       (k.health ? reminderCard(c) : '') +
       '</div>' +
+
+      '<section class="prov-card stack" style="margin-top:1rem">' +
+      '<h3><svg class="ic"><use href="#i-users"/></svg> Who updates your businesses</h3>' +
+      '<p class="hint">Everyone named here uses <strong>this same account</strong> — no second login to forget, and every save is still allowed only for you. Put the names of the people at the counter. When they save a status they pick their name, and the record shows who said it. The names cover every business on the account.</p>' +
+      '<label>Names, separated by commas<input class="field" id="staff-names" maxlength="400" value="' + esc(staff.join(', ')) + '" placeholder="e.g. Njeri, Brian, Aunt Grace"></label>' +
+      '<button class="btn btn-ghost btn-sm" type="button" data-savestaff="1"><svg class="ic"><use href="#i-check"/></svg> Save the names</button>' +
+      '</section>' +
 
       '<form class="prov-card stack" id="profile-form" style="margin-top:1rem">' +
       '<h3><svg class="ic"><use href="#i-edit"/></svg> Details and exact location</h3>' +
@@ -2840,7 +2896,8 @@
         return '<div class="tl-item"><span class="tl-dot ' + esc(u.status) + '"></span>' +
           '<span>' + esc(u.status === 'open' ? 'Open' : u.status === 'closed' ? 'Closed' : 'Status unknown') +
           (u.waitMinutes != null ? ' · about ' + esc(u.waitMinutes) + ' min wait' : '') +
-          (u.note ? ' · ' + esc(u.note) : '') + '</span>' +
+          (u.note ? ' · ' + esc(u.note) : '') +
+          (u.by ? ' · by ' + esc(u.by) : '') + '</span>' +
           '<span class="tl-when">' + esc(ago(u.createdAt)) + '</span></div>';
       }).join('') : '<p class="hint">No updates recorded yet. Save today\'s status and it will appear here.</p>';
     });
@@ -2944,11 +3001,13 @@
         if (!pickState) { toast('Choose “Open now” or “Closed today” first.'); return; }
         var btn = statusForm.querySelector('[type="submit"]');
         btn.disabled = true;
+        var byEl = root.querySelector('#st-by');
         FB.logStatus(clinic.id, {
           status: pickState,
           waitMinutes: root.querySelector('#st-wait').value === '' ? null : Number(root.querySelector('#st-wait').value),
           busy: Number(root.querySelector('#st-busy').value),
-          note: root.querySelector('#st-note').value
+          note: root.querySelector('#st-note').value,
+          by: (byEl && byEl.value) || (me.name || me.email)
         }).then(function () {
           btn.disabled = false;
           toast('Status saved. People see it now.');
@@ -2991,8 +3050,15 @@
             moved = true;
           }
         }
-        FB.saveClinic(payload).then(function () {
+        FB.saveClinic(payload).then(function (savedId) {
           btn.disabled = false;
+          if (isNew) {
+            /* the new business becomes the one on screen, so the partner can
+               keep going with it instead of hunting for it in a list */
+            addingBiz = false;
+            partnerCat = '';
+            provClinicId = savedId || null;
+          }
           if (errBox) errBox.hidden = true;
           toast(isNew ? 'Sent. The Front Belt team will review it — you can follow the status here.'
             : resubmitting ? 'Sent back for review. We will tell you as soon as it is decided.'
@@ -3007,6 +3073,44 @@
       });
     });
   }
+
+  /* the businesses on one account: switch, add, and the names in charge */
+  document.addEventListener('click', function (e) {
+    if (e.target.closest('[data-addbiz]')) {
+      addingBiz = true;
+      partnerCat = '';
+      renderProvider();
+      toast('Pick the category first — the rest of the form follows it.', 5000);
+      return;
+    }
+    if (e.target.closest('[data-cancelbiz]')) {
+      addingBiz = false;
+      renderProvider();
+      return;
+    }
+    var saveStaff = e.target.closest('[data-savestaff]');
+    if (saveStaff) {
+      var box = $('staff-names');
+      var names = (box ? box.value : '').split(',')
+        .map(function (n) { return n.trim(); }).filter(Boolean);
+      saveStaff.disabled = true;
+      FB.setStaff(names).then(function () {
+        saveStaff.disabled = false;
+        toast('Saved. Pick the name when you update.');
+        renderProvider();
+      }).catch(function (err) { saveStaff.disabled = false; toast(err.message); });
+    }
+  });
+
+  document.addEventListener('change', function (e) {
+    var sw = e.target.closest('#prov-switch');
+    if (!sw) return;
+    provClinicId = sw.value;
+    addingBiz = false;
+    provBookDay = null;
+    renderProvider();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
 
   /* provider actions */
   document.addEventListener('click', function (e) {
