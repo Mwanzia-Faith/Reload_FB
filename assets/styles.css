@@ -396,6 +396,22 @@ details p{color:var(--muted);margin-top:.6rem;font-size:.93rem}
 }
 .cta-band .lead{margin-top:.5rem;max-width:52ch}
 
+/* ---------- the partner way-in on a category page ---------- */
+.become{margin:1rem 0 .2rem}
+.become-card{
+  display:flex;justify-content:space-between;align-items:center;gap:1.2rem;flex-wrap:wrap;
+  padding:1.1rem 1.2rem;border:1px solid var(--line);border-left:4px solid var(--cc,var(--pink));
+  border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--sh-1);
+}
+.become-card h3{margin:0 0 .3rem;font-size:1.02rem}
+.become-card p{margin:0;max-width:56ch;color:var(--muted);font-size:.9rem}
+.become-card .bc-acts{flex-wrap:wrap}
+@media (max-width:640px){
+  .become-card{padding:1rem}
+  .become-card .bc-acts{width:100%}
+  .become-card .bc-acts .btn{flex:1 1 auto}
+}
+
 /* ---------- contact ---------- */
 .contactcard{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:1.3rem;display:flex;flex-direction:column;gap:1.1rem}
 .contactrow{display:flex;gap:.8rem;align-items:flex-start}

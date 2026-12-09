@@ -100,6 +100,8 @@
   var lastLoaded = null;
   var samplesOn = false;   /* visitor asked to preview sample listings */
   var activeCat = null;    /* category id being browsed, or null for all */
+  var partnerCat = '';     /* the category a partner started from, so their first
+                              listing form opens on that category, not Health */
   var modalOpen = false;
   var pdMap = null;        /* map inside the place-detail sheet */
   var pdMode = 'driving';
@@ -1947,10 +1949,32 @@
     box.innerHTML = html;
   }
 
+  /* every category offers the way in for the businesses in it */
+  function paintBecome(k) {
+    var box = $('become');
+    if (!box) return;
+    var what = k ? k.label : 'any category';
+    /* a partner who is already signed in goes straight to the console, never
+       back to the sign-up screen */
+    var isPartner = me && (me.role === 'provider' || me.role === 'admin');
+    box.innerHTML = '<div class="become-card" style="--cc:' + esc(k ? k.color : '#0E7490') + '">' +
+      '<div class="bc-txt"><h3>Own a business in ' + esc(what) + '?</h3>' +
+      '<p class="small">' + (isPartner
+        ? 'Your listing console is where you add your business, keep the pin and hours right, and see what customers booked.'
+        : 'Create a free partner account and put your business on Front Belt. It takes about three minutes. The team checks the pin, phone and name before your listing appears.') + '</p></div>' +
+      '<div class="row bc-acts">' +
+      (isPartner
+        ? '<a class="btn btn-primary" href="#/partner"><svg class="ic"><use href="#i-building"/></svg> Open my console</a>'
+        : '<a class="btn btn-primary" href="#/signin" data-signin-role="provider" data-cat="' + esc(k ? k.id : '') + '"><svg class="ic"><use href="#i-building"/></svg> Create a partner account</a>') +
+      '<a class="btn btn-ghost" href="#/partners">What partners get</a>' +
+      '</div></div>';
+  }
+
   function renderFind() {
     fillAreas();
     renderChips();
     var k = activeCat ? catById(activeCat) : null;
+    paintBecome(k);
     var q = ($('q').value || '').trim().toLowerCase();
     var area = $('area').value;
     var lvl = $('lvl').value;
@@ -2236,8 +2260,10 @@
 
   document.addEventListener('click', function (e) {
     if (e.target.closest('[data-signin-role]')) {
-      authRole = e.target.closest('[data-signin-role]').getAttribute('data-signin-role');
+      var signinBtn = e.target.closest('[data-signin-role]');
+      authRole = signinBtn.getAttribute('data-signin-role');
       authMode = 'signup';
+      partnerCat = signinBtn.getAttribute('data-cat') || '';
     }
     if (e.target.closest('[data-signout]')) {
       FB.signOut().then(function () {
@@ -2652,7 +2678,7 @@
         '<li><span class="tk-dot"></span><span class="tk-txt"><strong>Approved — or told exactly why not</strong><small>we aim for ' + esc(DATA.reviewWindow || '2 working days') + '</small></span></li>' +
         '</ol></div>' +
         '<form class="prov-card stack" id="new-clinic" novalidate>' +
-        clinicFormFields({ area: '' }) +
+        clinicFormFields({ area: '', category: partnerCat || 'health' }) +
         '<button class="btn btn-primary" type="submit"><svg class="ic"><use href="#i-plus"/></svg> Send my listing for review</button>' +
         '<p class="ok-msg err" id="nc-err" hidden></p>' +
         '</form>';
