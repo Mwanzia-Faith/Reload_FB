@@ -1080,9 +1080,14 @@
     bookSlot: function (listing, slot, info) {
       var name = String((info && info.name) || '').trim();
       var service = String((info && info.serviceName) || '').trim();
+      /* the number the business calls if the time has to change */
+      var phone = String((info && info.phone) || '').trim();
       if (!slot || !slot.id) return Promise.reject(new Error('Pick a time first.'));
       if (!name) return Promise.reject(new Error('Put the name the counter should call.'));
       if (!service) return Promise.reject(new Error('Say what you are coming in for.'));
+      if (phone.replace(/[^0-9]/g, '').length < 9 || phone.length > 24) {
+        return Promise.reject(new Error('Put a phone number the business can call, like 0712 345 678.'));
+      }
       if (name.length > 60 || service.length > 200) return Promise.reject(new Error('Keep the name and the service under 60 and 200 characters.'));
       var entry = {
         listingId: listing.id,
@@ -1091,6 +1096,7 @@
         customerUid: (currentUser() || {}).uid || null,
         name: name,
         serviceName: service,
+        phone: phone,
         slotId: slot.id,
         day: slot.day,
         time: slot.time,
@@ -1127,6 +1133,8 @@
       }).catch(function (err) { throw friendly(err); });
     },
 
+    /* the partner cancels a booking from its own console (a call, a no-show),
+       which also frees the place on the board */
     cancelBooking: function (booking, slot) {
       if (!booking || !booking.id) return Promise.resolve();
       var now = new Date().toISOString();

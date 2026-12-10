@@ -1213,6 +1213,12 @@ code.sel{background:var(--soft);padding:.35rem .6rem;border-radius:8px;user-sele
 .qacts{display:flex;gap:.4rem;flex-wrap:wrap}
 .qlist{margin-top:.4rem}
 
+/* ---------- reaching the other side of an appointment ---------- */
+.bkcall{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;margin:.55rem 0 0}
+.bkcall small{color:var(--muted);font-size:.82rem}
+.bksoon{margin:.55rem 0 0;padding:.45rem .6rem;border-radius:10px;background:#fff8e1;border:1px solid #f2d99a;font-size:.85rem;color:#6b4e00}
+.bphone{font-variant-numeric:tabular-nums}
+
 /* ---------- the beauty board: times, and the ones still free ---------- */
 .bday{margin:.6rem 0 0}
 .bday-h{display:block;font-size:.76rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);margin-bottom:.35rem}

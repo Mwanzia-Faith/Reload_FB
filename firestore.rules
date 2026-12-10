@@ -212,23 +212,26 @@ service cloud.firestore {
     }
 
     /* ---------- beauty bookings ----------
-       A booking carries a name and what the person is coming in for, so only
-       the business it belongs to and the team may read it. Anyone may book
-       (the ids are unguessable); the person holding it may cancel it, and
-       the business moves it on. */
+       A booking carries a name, a phone number and what the person is coming
+       in for, so only the business it belongs to and the team may read it.
+       Anyone may book (the ids are unguessable); the person holding it may
+       cancel it, and the business moves it on. */
     match /bookings/{bookingId} {
       allow read: if isTeam()
         || (signedIn() && resource.data.ownerUid == request.auth.uid)
         || (signedIn() && resource.data.customerUid == request.auth.uid);
 
       allow create: if request.resource.data.status == 'booked'
-        && request.resource.data.keys().hasOnly(['listingId', 'listingName', 'ownerUid', 'customerUid', 'name', 'serviceName', 'slotId', 'day', 'time', 'status', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['listingId', 'listingName', 'ownerUid', 'customerUid', 'name', 'serviceName', 'phone', 'slotId', 'day', 'time', 'status', 'createdAt'])
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 60
         && request.resource.data.serviceName is string
         && request.resource.data.serviceName.size() > 0
         && request.resource.data.serviceName.size() <= 200
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() >= 9
+        && request.resource.data.phone.size() <= 24
         && request.resource.data.day is string
         && request.resource.data.time is string
         && request.resource.data.slotId is string;

@@ -64,6 +64,17 @@
     return 'https://wa.me/' + n + '?text=' +
       encodeURIComponent('Hello ' + (c.name || '') + ', I found you on Front Belt.');
   }
+  /* a call link, and a WhatsApp message that already names the appointment,
+     so one tap on either side starts a real conversation */
+  function telHref(p) {
+    var t = String(p || '').replace(/[^0-9+]/g, '');
+    return t.replace(/[^0-9]/g, '').length >= 9 ? 'tel:' + t : '';
+  }
+  function waTo(p, text) {
+    var n = waNumber(p);
+    if (!n) return '';
+    return 'https://wa.me/' + n + (text ? '?text=' + encodeURIComponent(text) : '');
+  }
   function osmURL(c) {
     if (!hasPin(c)) return '';
     return 'https://www.openstreetmap.org/?mlat=' + c.lat + '&mlon=' + c.lng + '#map=17/' + c.lat + '/' + c.lng;
@@ -1390,6 +1401,23 @@
           ? '<button class="btn btn-ghost btn-sm" type="button" data-bagain="1">Book another time</button>'
           : '<button class="btn btn-ghost btn-sm" type="button" data-bcancel="1">Cancel</button>') +
         '</span></div>';
+      /* how close the time is, so the customer knows when to set off */
+      var left = hmMin(mine.time) - nowMin;
+      if (!past && String(mine.day) === today && left >= 0 && left <= 90) {
+        body += '<p class="bksoon">' + (left <= 5 ? 'Your time is now.' : 'Your time is in ' + left + ' min.') +
+          ' If you cannot make it, call them or cancel here.' + '</p>';
+      }
+      /* the business number, so a change is one tap away */
+      var tell = telHref(c.phone);
+      var bmsg = 'Hello ' + (c.name || '') + ', this is ' + (mine.name || '') + '. I booked ' +
+        slotLabel(mine.time) + ' ' + dayLabel(mine.day) + ' for ' + (mine.serviceName || '') + ' on Front Belt.';
+      if (tell || c.phone) {
+        body += '<div class="bkcall">' +
+          (tell ? '<a class="btn btn-ghost btn-sm" href="' + esc(tell) + '"><svg class="ic"><use href="#i-phone"/></svg> Call ' + esc(c.name) + '</a>' : '') +
+          (waTo(c.phone, bmsg) ? '<a class="btn btn-ghost btn-sm" href="' + esc(waTo(c.phone, bmsg)) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-whatsapp"/></svg> WhatsApp</a>' : '') +
+          '<small>' + esc(c.phone || '') + '</small>' +
+          '</div>';
+      }
     }
 
     if (!mine && days.length) {
@@ -1416,8 +1444,10 @@
         '<p class="hint" style="margin:0">Booking <strong>' + esc(dayLabel(pick.day)) + ' ' + esc(slotLabel(pick.time)) + '</strong>.</p>' +
         '<div class="grid2">' +
         '<label>Your name<input class="field" id="b-name" maxlength="60" autocomplete="name" placeholder="Name at the counter" required></label>' +
-        '<label>What are you coming in for?<input class="field" id="b-service" maxlength="200" placeholder="e.g. braids, a cut, nails" required></label>' +
+        '<label>Your phone<input class="field" id="b-phone" type="tel" maxlength="24" inputmode="tel" autocomplete="tel" placeholder="07… so they can call you" required></label>' +
         '</div>' +
+        '<label>What are you coming in for?<input class="field" id="b-service" maxlength="200" placeholder="e.g. braids, a cut, nails" required></label>' +
+        '<p class="hint" style="margin:0">We give your number to this business only, and only for this booking. They may call you if your time has to change.</p>' +
         '<div class="row" style="gap:.5rem;flex-wrap:wrap">' +
         '<button class="btn btn-primary" type="submit"><svg class="ic"><use href="#i-check"/></svg> Book ' + esc(slotLabel(pick.time)) + '</button>' +
         '<button class="btn btn-ghost" type="button" data-bpick-clear="1">Pick another time</button>' +
@@ -1427,7 +1457,7 @@
     }
 
     return '<section class="qbox" id="pd-book">' + head + summary + body +
-      '<p class="hint">Times come from the business. Your place is held the moment you book — no payment — and you can cancel here.</p>' +
+      '<p class="hint">Times come from the business. Your place is held the moment you book — no payment — and you can cancel here. They see your name and phone, so they can call you if your time has to change.</p>' +
       '</section>';
   }
 
@@ -1472,21 +1502,28 @@
       }
     });
 
-    var form = fresh.querySelector('#b-form');
+          var form = fresh.querySelector('#b-form');
     if (form) form.addEventListener('submit', function (e) {
       e.preventDefault();
       var slot = slots[bookingPick];
       if (!slot) return;
       var name = (fresh.querySelector('#b-name').value || '').trim();
+      var phone = (fresh.querySelector('#b-phone').value || '').trim();
       var service = (fresh.querySelector('#b-service').value || '').trim();
       var errBox = fresh.querySelector('#b-err');
+      if (phone.replace(/[^0-9]/g, '').length < 9) {
+        errBox.textContent = 'Put a phone number the business can call, like 0712 345 678.';
+        errBox.hidden = false;
+        return;
+      }
+      errBox.hidden = true;
       var btn = form.querySelector('button[type="submit"]');
       btn.disabled = true;
       btn.innerHTML = '<span class="spin"></span> Booking…';
-      FB.bookSlot(c, slot, { name: name, serviceName: service }).then(function (r) {
+      FB.bookSlot(c, slot, { name: name, serviceName: service, phone: phone }).then(function (r) {
         keepMyBooking(c.id, {
           id: r.id, slotId: slot.id, listingId: c.id,
-          day: r.day, time: r.time, name: name, serviceName: service,
+          day: r.day, time: r.time, name: name, serviceName: service, phone: phone,
           at: new Date().toISOString()
         });
         bookingPick = null;
@@ -1508,6 +1545,7 @@
     if (!box) return;
     var list = boardOf(c.id);
     var today = isoDay(new Date());
+    var nowMin = new Date().getHours() * 60 + new Date().getMinutes();
     var days = [];
     list.forEach(function (s) { if (days.indexOf(s.day) === -1) days.push(s.day); });
     days.sort();
@@ -1544,17 +1582,33 @@
     }).join('') : '<p class="hint">No times on the board for this day yet. Set the window above and save.</p>';
 
     var bookingRows = bookings.length ? bookings.map(function (b) {
+      /* the time on the clock, so the business knows who to call now */
+      var cue = '';
+      if (b.day === today && b.status !== 'served') {
+        var left = hmMin(b.time) - nowMin;
+        if (left > 90) cue = 'in ' + Math.round(left / 60) + ' h';
+        else if (left > 5) cue = 'in ' + left + ' min';
+        else if (left >= -15) cue = 'now';
+        else cue = Math.abs(left) + ' min ago';
+      }
+      var tell = telHref(b.phone);
+      var bmsg = 'Hello ' + (b.name || '') + ', this is ' + (c.name || '') +
+        '. About your ' + slotLabel(b.time) + ' appointment — ';
       return '<div class="prov-order">' +
         '<span class="qno">' + esc(slotLabel(b.time)) + '</span>' +
         '<span class="qtxt"><strong>' + esc(b.name) + '</strong>' +
-        '<small>' + esc(b.serviceName) + ' · booked ' + esc(ago(b.createdAt)) + '</small></span>' +
+        '<small>' + esc(b.serviceName) + ' · booked ' + esc(ago(b.createdAt)) +
+        (cue ? ' · <strong>' + esc(cue) + '</strong>' : '') + '</small>' +
+        '<small class="bphone">' + (b.phone ? esc(b.phone) : 'No phone given — call the site team') + '</small></span>' +
         '<span class="qacts">' +
+        (tell ? '<a class="btn btn-ghost btn-sm" href="' + esc(tell) + '"><svg class="ic"><use href="#i-phone"/></svg> Call</a>' : '') +
+        (waTo(b.phone, bmsg) ? '<a class="btn btn-ghost btn-sm" href="' + esc(waTo(b.phone, bmsg)) + '" target="_blank" rel="noopener"><svg class="ic"><use href="#i-whatsapp"/></svg> WhatsApp</a>' : '') +
         (b.status === 'served'
           ? '<span class="qwait">Served</span>'
           : '<button class="btn btn-ghost btn-sm" type="button" data-bserved="' + esc(b.id) + '">Served</button>' +
             '<button class="btn btn-ghost btn-sm" type="button" data-bcancel="' + esc(b.id) + '">Cancel</button>') +
         '</span></div>';
-    }).join('') : '<p class="hint">No bookings through Front Belt for this day yet. Anything booked on the site appears here with the name to call.</p>';
+    }).join('') : '<p class="hint">No bookings through Front Belt for this day yet. Anything booked on the site appears here with the name and phone number to call.</p>';
 
     box.innerHTML = '<h3><svg class="ic"><use href="#i-clock"/></svg> Bookings and wait time</h3>' +
       '<p class="hint">Put up the times you can take appointments, then keep the bookings honest — including the ones taken by phone or at the counter. People see exactly which times are still free, how long until the next one, and book it from your listing.</p>' +
